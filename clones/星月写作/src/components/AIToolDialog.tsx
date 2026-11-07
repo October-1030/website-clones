@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { BookOpen, Copy, Download, LoaderCircle, Settings2, Sparkles, Square } from "lucide-react";
+import { BookOpen, Check, Copy, Download, LoaderCircle, Settings2, Sparkles, Square } from "lucide-react";
 import { Modal } from "./Modal";
 import { ContextPicker } from "./ContextPicker";
 import { defaultOpening, formatWritingLength, type WritingLanguage } from "@/lib/golden-opening";
@@ -15,7 +15,7 @@ interface AIToolDialogProps {
   initialInput?: string;
   initialBookId?: string;
   onClose: () => void;
-  onSave?: (bookId: string, text: string) => void;
+  onSave?: (bookId: string, text: string) => void | boolean;
   onUseResult?: (text: string) => void | boolean;
 }
 
@@ -30,6 +30,7 @@ export function AIToolDialog({ name, books, initialInput = "", initialBookId = "
   const [words, setWords] = useState(tool.defaultWords);
   const [language, setLanguage] = useLocalState<WritingLanguage>("xingyue-output-language", "zh");
   const [result, setResult] = useState("");
+  const [savedResult, setSavedResult] = useState(false);
   const [view, setView] = useState<"form" | "result">("form");
   const [connection, setConnection] = useState("deepseek");
   const [model, setModel] = useState("deepseek-v4-flash");
@@ -77,7 +78,7 @@ export function AIToolDialog({ name, books, initialInput = "", initialBookId = "
     }
     if (context.length > 6000) { setError("参考资料超过6000字符，请减少关联内容。"); return; }
     const controller = new AbortController(); controllerRef.current = controller;
-    setBusy(true); setError(""); setMessage(""); setResult(""); setView("result");
+    setBusy(true); setError(""); setMessage(""); setResult(""); setSavedResult(false); setView("result");
     try {
       const response = await fetch("/api/golden-opening", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
@@ -126,7 +127,7 @@ export function AIToolDialog({ name, books, initialInput = "", initialBookId = "
         <label>参考资料<textarea className="form-input min-h-24" value={context} onChange={event => setContext(event.target.value)} /><small>{context.length}/6000 字符</small></label>
         <label>输出语言<select className="form-input" value={language} disabled={busy} onChange={event => { try { setLanguage(event.target.value as WritingLanguage); } catch { setError("语言设置保存失败，请检查浏览器存储空间。"); } }}><option value="zh">中文</option><option value="en">English（英文）</option></select></label>
         <div className="ai-form-row"><label>目标长度<select className="form-input" value={words} onChange={event => setWords(Number(event.target.value))}>{[1000, 2000, 3000, 6000].map(value => <option key={value} value={value}>约 {formatWritingLength(value, language)}</option>)}</select></label>{onSave && <label>保存目标作品<select className="form-input" value={bookId} onChange={event => setBookId(event.target.value)}><option value="">暂不选择保存作品</option>{books.filter(book => book.status === "active").map(book => <option key={book.id} value={book.id}>{book.title}</option>)}</select></label>}</div>
-      </div> : <div className="ai-result-view">{busy && <p className="flex items-center gap-2 text-primary"><LoaderCircle className="animate-spin" size={16} />正在生成……</p>}<textarea className="form-input ai-result" aria-label="生成结果" value={result} readOnly={busy} onChange={event => setResult(event.target.value)} placeholder="生成的内容会出现在这里" /><div className="flex flex-wrap gap-2"><button type="button" className="subtle-button" disabled={!result} onClick={copy}><Copy size={14} />复制</button><button type="button" className="subtle-button" disabled={!result} onClick={download}><Download size={14} />导出 TXT</button>{onUseResult && <button type="button" className="primary-button" disabled={!result || busy} onClick={() => { try { const applied = onUseResult(result); if (applied !== false) setMessage("结果已应用到当前内容。"); } catch (cause) { setError(cause instanceof Error ? cause.message : "结果应用失败，请检查生成格式。"); } }}><Sparkles size={14} />应用结果</button>}{bookId && onSave && <button type="button" className="subtle-button" disabled={!result || busy} onClick={() => { onSave(bookId, result); setMessage("已追加到所选作品的新章节。"); }}><BookOpen size={14} />保存到作品</button>}</div></div>}
+      </div> : <div className="ai-result-view">{busy && <p className="flex items-center gap-2 text-primary"><LoaderCircle className="animate-spin" size={16} />正在生成……</p>}<textarea className="form-input ai-result" aria-label="生成结果" value={result} readOnly={busy} onChange={event => { setResult(event.target.value); setSavedResult(false); }} placeholder="生成的内容会出现在这里" /><div className="flex flex-wrap gap-2"><button type="button" className="subtle-button" disabled={!result} onClick={copy}><Copy size={14} />复制</button><button type="button" className="subtle-button" disabled={!result} onClick={download}><Download size={14} />导出 TXT</button>{onUseResult && <button type="button" className="primary-button" disabled={!result || busy} onClick={() => { try { const applied = onUseResult(result); if (applied !== false) setMessage("结果已应用到当前内容。"); } catch (cause) { setError(cause instanceof Error ? cause.message : "结果应用失败，请检查生成格式。"); } }}><Sparkles size={14} />应用结果</button>}{bookId && onSave && <button type="button" className="subtle-button" disabled={!result || busy || savedResult} onClick={() => { try { const saved = onSave(bookId, result); if (saved === false) { setError("保存到作品失败：所选作品不存在或已归档。"); return; } setSavedResult(true); setMessage("已追加到所选作品的新章节，关闭窗口后可在章节列表查看。"); } catch (cause) { setError(cause instanceof Error ? cause.message : "保存到作品失败，请重试。"); } }}>{savedResult ? <Check size={14} /> : <BookOpen size={14} />}{savedResult ? "已保存到作品" : "保存到作品"}</button>}</div></div>}
       <footer className="ai-tool-footer"><span>{connection === "server" && server.configured ? server.model : apiKey ? model : "尚未配置模型"}</span>{busy ? <button type="button" className="subtle-button text-red-600" onClick={stop}><Square size={14} />停止生成</button> : <button type="submit" className="primary-button"><Sparkles size={15} />{result ? "重新生成" : "开始生成"}</button>}</footer>
     </form>
   </Modal>;

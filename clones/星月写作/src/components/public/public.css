@@ -1,0 +1,41 @@
+﻿.public-site { min-height: 100dvh; font-size: 14px; line-height: 1.6; font-family: v-sans,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color: #27313e; background: #f7f9fb; }
+.public-site *, .public-site *:before, .public-site *:after { box-sizing: border-box; }
+.public-site button:disabled { opacity: 1; }
+.public-site .n-input.has-value .n-input__placeholder { display: none; }
+.public-site .n-input__input-el::placeholder { color: transparent; }
+.public-site .n-input__eye, .public-site .n-tabs-tab { cursor: pointer; }
+.public-site .n-checkbox--checked .n-checkbox-box { background: #55759b; }
+.public-site .n-checkbox--checked .n-checkbox-box__border { border-color: #55759b; }
+.public-site .n-checkbox--checked .n-checkbox-icon { opacity: 1; }
+.public-site .n-modal-container { position: fixed; inset: 0; z-index: 1000; }
+.public-site .public-about-layer { position: fixed; inset: 0; z-index: 1000; }
+.public-site .public-about-layer .n-popover { position: absolute; width: 350px; max-width: calc(100vw - 32px); left: 50%; bottom: 110px; transform: translateX(-50%); }
+.public-site .public-about-close { position: absolute; left: calc(50% + 142px); bottom: 345px; background: transparent; font-size: 22px; color: #667386; }
+.public-site .public-notice { position: fixed; z-index: 2000; top: 25px; left: 50%; transform: translateX(-50%); background: #f8fafc; padding: 12px 20px; max-width: calc(100vw - 32px); border: 1px solid #cbd5e1; border-radius: 6px; box-shadow: 0 6px 20px #27313e20; }
+.public-unavailable { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 20px; }
+.public-unavailable img { width: 60px; border-radius: 50%; }
+
+.public-site .public-about-trigger { anchor-name: --about-trigger; }
+.public-site .public-about-layer .n-popover { width: 320px; position: fixed; position-anchor: --about-trigger; bottom: calc(anchor(top) + 14px); left: anchor(center); transform: translateX(-50%); }
+.public-site .public-country-trigger { anchor-name: --country-trigger; }
+.public-site .public-country-menu { position: fixed; z-index: 1100; position-anchor: --country-trigger; top: calc(anchor(bottom) + 4px); left: anchor(left); width: 240px; max-width: calc(100vw - 32px); }
+.public-site .public-about-layer .link-button:first-child { anchor-name: --follow-trigger; }
+.public-site .public-about-layer .link-button:nth-child(2) { anchor-name: --phone-trigger; }
+.public-site .public-contact .n-popover { width: max-content; max-width: calc(100vw - 24px); position: fixed; left: anchor(center); bottom: calc(anchor(top) + 10px); transform: translateX(-50%); }
+.public-site .public-contact-phone .n-popover { position-anchor: --phone-trigger; }
+.public-site .public-contact-follow .n-popover { position-anchor: --follow-trigger; }
+.public-site .public-country-menu .n-base-select-menu { width: 100%; }
+/* Original build had no utility for this literal class. Keep its native static position. */
+.public-site [class~="right-1/5"] { right: auto; }
+/* Reset the existing private AboutModal's two overlapping class rules. */
+.public-site .about-links { margin-top: 0; justify-content: flex-start; }
+.public-site .public-about-layer > div > .n-popover { bottom: calc(anchor(top) + 10px); }
+@media (max-width: 639px) {
+  .public-site .public-about-layer > div > .n-popover { left: anchor(left); transform: none; }
+}
+.public-site .public-country-menu { top: anchor(bottom); width: 232px; }
+@media (max-width: 639px) {
+  .public-site .public-about-layer > div > .n-popover > .n-popover-arrow-wrapper { left: 15px; }
+}
+/* Anchor offsets already include Naive UI's arrow clearance. */
+.public-site .public-about-layer .n-popover { margin: 0 !important; }

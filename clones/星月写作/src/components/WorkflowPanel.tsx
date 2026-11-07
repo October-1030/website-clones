@@ -83,6 +83,8 @@ interface WorkflowDraft {
 interface WorkflowPanelProps {
   onBack?: () => void;
   books?: Book[];
+  route?: string;
+  onNavigate?: (path: string) => void;
 }
 
 const emptyBooks: Book[] = [];
@@ -320,7 +322,7 @@ function RunnerModal({ workflow, books, initialInput, initialOutput, initialEntr
   const [apiKey, setApiKey] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialEntry?.error || "");
   const [message, setMessage] = useState("");
   const controllerRef = useRef<AbortController | null>(null);
   const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
@@ -608,7 +610,7 @@ function HistoryModal({ entries, workflows, onClose, onReopen, onDelete, onClear
   </Modal>;
 }
 
-export function WorkflowPanel({ onBack, books = emptyBooks }: WorkflowPanelProps): ReactNode {
+export function WorkflowPanel({ onBack, books = emptyBooks, route, onNavigate }: WorkflowPanelProps): ReactNode {
   const [storedWorkflows, setStoredWorkflows] = useLocalState<WorkflowDefinition[]>("xingyue-workflows", emptyWorkflows);
   const [storedFavorites, setStoredFavorites] = useLocalState<string[]>("xingyue-workflow-favorites", emptyFavorites);
   const [storedHistory, setStoredHistory] = useLocalState<WorkflowHistoryEntry[]>("xingyue-workflow-history", emptyHistory);
@@ -618,8 +620,36 @@ export function WorkflowPanel({ onBack, books = emptyBooks }: WorkflowPanelProps
   const allWorkflows = useMemo(() => [...customWorkflows, ...publicWorkflows].map(workflow => ({ ...workflow, uses: history.filter(entry => entry.workflowId === workflow.id).length, rating: 0 })), [customWorkflows, history]);
   const [tab, setTab] = useState<WorkflowTab>("最热");
   const [query, setQuery] = useState("");
-  const [builder, setBuilder] = useState<{ mode: "create" | "edit"; workflow: WorkflowDefinition | null } | null>(null);
-  const [runner, setRunner] = useState<{ workflow: WorkflowDefinition; input?: string; output?: string; entry?: WorkflowHistoryEntry } | null>(null);
+  const [localBuilder, setBuilder] = useState<{ mode: "create" | "edit"; workflow: WorkflowDefinition | null } | null>(null);
+  const [localRunner, setRunner] = useState<{ workflow: WorkflowDefinition; input?: string; output?: string; entry?: WorkflowHistoryEntry } | null>(null);
+  const routeControlled = Boolean(route && onNavigate);
+  const currentPath = (route || "/workflow/list").split("?")[0];
+  const routeParts = currentPath.split("/").slice(2);
+  const routeMode = routeParts[0] || "list";
+  let routeId = routeParts[1] || "";
+  try { routeId = decodeURIComponent(routeId); } catch { /* Malformed IDs remain unmatched. */ }
+  const routedWorkflow = allWorkflows.find(workflow => workflow.id === routeId);
+  const routedEntry = history.find(entry => entry.id === routeId);
+  const entryWorkflow = routedEntry && allWorkflows.find(workflow => workflow.id === routedEntry.workflowId);
+  const routedBuilder = routeMode === "create" && routeParts.length === 1 ? { mode: "create" as const, workflow: null }
+    : routeMode === "edit" && routeParts.length === 2 && routedWorkflow?.custom ? { mode: "edit" as const, workflow: routedWorkflow } : null;
+  const routedRunner = routeMode === "run" && routeParts.length === 2 && routedWorkflow ? { workflow: routedWorkflow }
+    : routeMode === "execute" && routeParts.length === 2 && routedEntry && entryWorkflow ? { workflow: entryWorkflow, input: routedEntry.input, output: routedEntry.output, entry: routedEntry } : null;
+  const builder = routeControlled ? routedBuilder : localBuilder;
+  const runner = routeControlled ? routedRunner : localRunner;
+  const routeProblem = routeControlled && !["/workflow", "/workflow/list"].includes(currentPath) && !routedBuilder && !routedRunner
+    ? routeMode === "execute-group" || routeMode === "test" ? "此工作流地址暂无对应的本地运行功能。" : "未找到对应的本地工作流或运行记录。"
+    : "";
+  function closeBuilder(): void { setBuilder(null); if (routeControlled) onNavigate?.("/workflow/list"); }
+  function closeRunner(): void { setRunner(null); if (routeControlled) onNavigate?.("/workflow/list"); }
+  function openBuilder(workflow: WorkflowDefinition | null): void {
+    if (routeControlled) onNavigate?.(workflow ? "/workflow/edit/" + encodeURIComponent(workflow.id) : "/workflow/create");
+    else setBuilder({ mode: workflow ? "edit" : "create", workflow });
+  }
+  function openRunner(workflow: WorkflowDefinition): void {
+    if (routeControlled) onNavigate?.("/workflow/run/" + encodeURIComponent(workflow.id));
+    else setRunner({ workflow });
+  }
   const [showHistory, setShowHistory] = useState(false);
   const [notice, setNotice] = useState("");
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -657,7 +687,7 @@ export function WorkflowPanel({ onBack, books = emptyBooks }: WorkflowPanelProps
         setTab("我的工作流");
         notify("工作流已创建");
       }
-      setBuilder(null);
+      closeBuilder();
     } catch { notify("工作流保存失败，请检查浏览器存储空间。"); }
   }
 
@@ -680,20 +710,25 @@ export function WorkflowPanel({ onBack, books = emptyBooks }: WorkflowPanelProps
   }
 
   function addHistory(entry: WorkflowHistoryEntry): void {
-    try { setStoredHistory([entry, ...history].slice(0, 100)); }
+    try {
+      setStoredHistory([entry, ...history].slice(0, 100));
+      if (routeControlled) onNavigate?.("/workflow/execute/" + encodeURIComponent(entry.id));
+    }
     catch { notify("结果已生成，但历史记录保存失败。"); }
   }
 
   function reopenHistory(workflow: WorkflowDefinition, entry: WorkflowHistoryEntry): void {
     setShowHistory(false);
-    setRunner({ workflow, input: entry.input, output: entry.output, entry });
+    if (routeControlled) onNavigate?.("/workflow/execute/" + encodeURIComponent(entry.id));
+    else setRunner({ workflow, input: entry.input, output: entry.output, entry });
   }
 
   return <section className="workflow-panel" aria-labelledby="workflow-title">
     <header className="workflow-page-header">
       <div className="workflow-page-title">{onBack && <button type="button" className="icon-button" aria-label="返回" onClick={onBack}><ArrowLeft size={19} /></button>}<h1 id="workflow-title">工作流</h1><a href="https://www.bilibili.com/video/BV1V3FNznEzj/" target="_blank" rel="noreferrer">教程<ExternalLink size={13} /></a></div>
-      <div className="workflow-page-actions"><button type="button" className="subtle-button" onClick={() => setShowHistory(true)}><History size={15} />历史记录{history.length ? <span>{history.length}</span> : null}</button><button type="button" className="primary-button" onClick={() => setBuilder({ mode: "create", workflow: null })}><Plus size={16} />创建工作流</button></div>
+      <div className="workflow-page-actions"><button type="button" className="subtle-button" onClick={() => setShowHistory(true)}><History size={15} />历史记录{history.length ? <span>{history.length}</span> : null}</button><button type="button" className="primary-button" onClick={() => openBuilder(null)}><Plus size={16} />创建工作流</button></div>
     </header>
+    {routeProblem && <div className="workflow-alert error" role="status">{routeProblem}<button className="subtle-button ml-3" onClick={() => onNavigate?.("/workflow/list")}>返回工作流列表</button></div>}
     <form className="workflow-search" onSubmit={event => { event.preventDefault(); const cleanQuery = query.trim(); setQuery(cleanQuery); notify(cleanQuery ? `已显示 ${visibleWorkflows.length} 个匹配工作流` : "已显示全部工作流"); }} role="search"><Search size={18} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索工作流..." aria-label="搜索工作流" /><button type="submit">搜索</button></form>
     <div className="workflow-tabs" role="tablist" aria-label="工作流排序和筛选">{tabs.map(item => <button type="button" role="tab" aria-selected={tab === item} className={tab === item ? "active" : ""} key={item} onClick={() => setTab(item)}>{item}</button>)}</div>
     <div className="workflow-grid" aria-live="polite">
@@ -702,19 +737,19 @@ export function WorkflowPanel({ onBack, books = emptyBooks }: WorkflowPanelProps
         return <article className="workflow-card" key={workflow.id}>
           <div className="workflow-card-meta"><span><Star size={14} fill="currentColor" />{workflow.custom ? "自建" : "内置"}</span><span><Users size={14} />{workflow.uses.toLocaleString("zh-CN")}次本地运行</span><button type="button" className={favorite ? "favorite active" : "favorite"} aria-label={favorite ? `取消收藏 ${workflow.name}` : `收藏 ${workflow.name}`} aria-pressed={favorite} onClick={() => toggleFavorite(workflow.id)}><Heart size={17} fill={favorite ? "currentColor" : "none"} /></button></div>
           <div className="workflow-card-body"><span className="workflow-category">{workflow.category}</span><h2>{workflow.name}</h2><p>{workflow.description}</p></div>
-          <footer className="workflow-card-footer"><div className="workflow-creator"><span aria-hidden="true">{workflow.custom ? "我" : "星"}</span><div><strong>{workflow.custom ? "我的工作流" : "内置工作流"}</strong><small>{workflow.visibility === "private" ? "仅自己可见" : "本地列表"}</small></div></div><button type="button" className="workflow-run-button" onClick={() => setRunner({ workflow })}><Play size={14} fill="currentColor" />运行</button></footer>
+          <footer className="workflow-card-footer"><div className="workflow-creator"><span aria-hidden="true">{workflow.custom ? "我" : "星"}</span><div><strong>{workflow.custom ? "我的工作流" : "内置工作流"}</strong><small>{workflow.visibility === "private" ? "仅自己可见" : "本地列表"}</small></div></div><button type="button" className="workflow-run-button" onClick={() => openRunner(workflow)}><Play size={14} fill="currentColor" />运行</button></footer>
           <div className="workflow-card-tools">
-            {workflow.custom && <button type="button" aria-label={`编辑 ${workflow.name}`} onClick={() => setBuilder({ mode: "edit", workflow })}><Edit3 size={14} />编辑</button>}
+            {workflow.custom && <button type="button" aria-label={`编辑 ${workflow.name}`} onClick={() => openBuilder(workflow)}><Edit3 size={14} />编辑</button>}
             <button type="button" aria-label={`复制 ${workflow.name}`} onClick={() => cloneWorkflow(workflow)}><Copy size={14} />复制</button>
             {workflow.custom && <button type="button" className="danger" aria-label={`删除 ${workflow.name}`} onClick={() => deleteWorkflow(workflow)}><Trash2 size={14} />删除</button>}
           </div>
         </article>;
       })}
-      {!visibleWorkflows.length && <div className="workflow-empty workflow-grid-empty"><FileText size={44} strokeWidth={1.2} /><strong>{tab === "我的收藏" ? "还没有收藏工作流" : tab === "我的工作流" ? "还没有创建工作流" : "没有找到匹配的工作流"}</strong><p>{tab === "我的工作流" ? "创建自己的指令模板，之后可以反复运行。" : "调整搜索词或切换上方分类。"}</p>{tab === "我的工作流" && <button type="button" className="primary-button" onClick={() => setBuilder({ mode: "create", workflow: null })}><Plus size={15} />创建工作流</button>}</div>}
+      {!visibleWorkflows.length && <div className="workflow-empty workflow-grid-empty"><FileText size={44} strokeWidth={1.2} /><strong>{tab === "我的收藏" ? "还没有收藏工作流" : tab === "我的工作流" ? "还没有创建工作流" : "没有找到匹配的工作流"}</strong><p>{tab === "我的工作流" ? "创建自己的指令模板，之后可以反复运行。" : "调整搜索词或切换上方分类。"}</p>{tab === "我的工作流" && <button type="button" className="primary-button" onClick={() => openBuilder(null)}><Plus size={15} />创建工作流</button>}</div>}
     </div>
     {notice && <div className="workflow-toast" role="status"><Check size={16} />{notice}</div>}
-    {builder && <BuilderModal workflow={builder.workflow} onClose={() => setBuilder(null)} onSave={saveWorkflow} />}
-    {runner && <RunnerModal key={`${runner.workflow.id}-${runner.input || "new"}`} workflow={runner.workflow} books={books} initialInput={runner.input} initialOutput={runner.output} initialEntry={runner.entry} onClose={() => setRunner(null)} onHistory={addHistory} />}
+    {builder && <BuilderModal key={builder.workflow?.id || "new"} workflow={builder.workflow} onClose={closeBuilder} onSave={saveWorkflow} />}
+    {runner && <RunnerModal key={runner.entry?.id || runner.workflow.id + "-new"} workflow={runner.workflow} books={books} initialInput={runner.input} initialOutput={runner.output} initialEntry={runner.entry} onClose={closeRunner} onHistory={addHistory} />}
     {showHistory && <HistoryModal entries={history} workflows={allWorkflows} onClose={() => setShowHistory(false)} onReopen={reopenHistory} onDelete={id => setStoredHistory(history.filter(entry => entry.id !== id))} onClear={() => setStoredHistory([])} />}
   </section>;
 }

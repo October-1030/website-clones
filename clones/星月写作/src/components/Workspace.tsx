@@ -24,12 +24,13 @@ import { WorkflowPanel } from "./WorkflowPanel";
 import { AlertIcon, BellIcon, BooksIcon, CartIcon, ChartIcon, CourseIcon, ForumIcon, HistoryIcon, IdeaIcon, InfoIcon, KnowledgeIcon, MailIcon, PaletteIcon, PromptIcon, ReceiptIcon, ScriptIcon, UserIcon, WalletIcon, WorkflowIcon, CloseIcon } from "./icons";
 import { useLocalState } from "@/lib/use-local-state";
 import type { Book, BookKind, BookStatus, Folder } from "@/types/workspace";
+import { workspaceNavigation, workspaceRoute } from "@/lib/public-routes";
 
 const emptyBooks: Book[] = [];
 const emptyFolders: Folder[] = [];
 const navigation = [{ label: "作品", Icon: BooksIcon }, { label: "创意", Icon: IdeaIcon }, { label: "工作流", Icon: WorkflowIcon }, { label: "剧本", Icon: ScriptIcon }, { label: "AI扫榜", Icon: ChartIcon }, { label: "提示词", Icon: PromptIcon }, { label: "知识卡", Icon: KnowledgeIcon }, { label: "课程", Icon: CourseIcon }, { label: "创作中心", Icon: UserIcon }, { label: "星月论坛", Icon: ForumIcon }];
 
-export function Workspace() {
+export function Workspace({ route, onNavigate }: { route?: string; onNavigate?: (path: string) => void }) {
   const [books, setBooks] = useLocalState<Book[]>("xingyue-books", emptyBooks);
   const [folders, setFolders] = useLocalState<Folder[]>("xingyue-folders", emptyFolders);
   const [guided, setGuided] = useLocalState("xingyue-guided", false);
@@ -43,11 +44,18 @@ export function Workspace() {
   const [appearance, setAppearance] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [dialog, setDialog] = useState<"create" | "folder" | "import" | "mobile" | "opening" | null>(null);
-  const [page, setPage] = useState("作品");
+  const [localPage, setPage] = useState("作品");
+  const routeState = route ? workspaceRoute(route) : null;
+  const page = routeState?.page || localPage;
   const [folderName, setFolderName] = useState("");
   const [targetFolder, setTargetFolder] = useState<string | undefined>();
   const [info, setInfo] = useState<{ title: string; message: string } | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [localEditing, setLocalEditing] = useState<string | null>(null);
+  const editing = routeState ? routeState.bookId : localEditing;
+  function setEditing(id: string | null) {
+    setLocalEditing(id);
+    onNavigate?.(id ? "/chapters/" + encodeURIComponent(id) : "/books");
+  }
   const [managing, setManaging] = useState<string | null>(null);
   const [editorLaunch, setEditorLaunch] = useState<{ panel?: "import" | "settings"; chapterId?: string }>({});
   const [activeTool, setActiveTool] = useState<{ name: string; input?: string; onResult?: (text: string) => void } | null>(null);
@@ -64,7 +72,7 @@ export function Workspace() {
   function openImport() { leaveGuide(); setTargetFolder(undefined); setDialog("import"); }
   function openOpening() { leaveGuide(); setTargetFolder(undefined); setAppearance(false); setDialog("opening"); }
   function checkIn() { const today = new Date().toISOString().slice(0, 10); if (lastCheckIn === today) notify("今天已经签到过了"); else { setLastCheckIn(today); notify("签到成功，已记录到本地"); } }
-  function navigate(label: string) { setPage(label); setEditing(null); setDialog(null); setAppearance(false); }
+  function navigate(label: string) { setPage(label); setLocalEditing(null); setDialog(null); setAppearance(false); setEditorLaunch({}); onNavigate?.(workspaceNavigation[label] || "/books"); }
   function feature(title: string) { setAppearance(false); setDialog(null); setInfo({ title, message: `${title}需要连接账号服务。你可以访问原站使用，也可以继续在本地管理和编辑作品。` }); }
   function createBook(title: string, kind: BookKind, description: string, content = "") {
     const folderId = folders.find(folder => folder.id === targetFolder)?.id;
@@ -97,16 +105,19 @@ export function Workspace() {
   }
   function appendToBook(bookId: string, text: string) {
     const now = new Date().toISOString();
-    setBooks(books.map(book => {
-      if (book.id !== bookId) return book;
+    let saved = false;
+    setBooks(current => current.map(book => {
+      if (book.id !== bookId || book.status !== "active") return book;
+      saved = true;
       const existing = book.chapters?.length ? book.chapters : [{ id: crypto.randomUUID(), title: "第一章", content: book.content, summary: "", updatedAt: book.updatedAt }];
       const chapters = [...existing, { id: crypto.randomUUID(), title: `AI生成 · ${activeTool?.name || "创作结果"}`, content: text, summary: "", updatedAt: now }];
       return { ...book, chapters, content: chapters.map(chapter => chapter.content).join("\n\n"), updatedAt: now };
     }));
-    notify("已保存到作品的新章节");
+    notify(saved ? "已保存到作品的新章节" : "保存到作品失败：所选作品不存在或已归档");
+    return saved;
   }
   if (activeBook) return <div className={`workspace editor-workspace theme-${skin} ${mode === "黑夜" ? "dark-mode" : mode === "跟随" ? "system-mode" : ""} ${eyeCare ? "eye-care" : ""}`}>
-    <BookEditor key={activeBook.id} initialPanel={editorLaunch.panel} initialChapterId={editorLaunch.chapterId} book={activeBook} onChange={updateBook} onBack={() => { setEditing(null); setEditorLaunch({}); }} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} resources={<ResourcePanel bookId={activeBook.id} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} />} />
+    <BookEditor key={activeBook.id} initialPanel={editorLaunch.panel} initialChapterId={editorLaunch.chapterId} book={activeBook} onChange={updateBook} onBack={() => { setEditing(null); setEditorLaunch({}); setActiveTool(null); }} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} resources={<ResourcePanel bookId={activeBook.id} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} />} />
     {activeTool && (activeTool.name === "书名测试" ? <TitleTestDialog books={books} onClose={() => setActiveTool(null)} onCover={(id, cover) => { const book = books.find(item => item.id === id); if (!book) throw new Error("作品已不存在"); updateBook({ ...book, cover, updatedAt: new Date().toISOString() }); }} /> : ["封面生成器", "AI生成角色图片", "章节配图"].includes(activeTool.name) ? <ImageDialog useImageLabel={activeTool.name === "章节配图" ? "保存章节配图" : "应用到角色卡"} name={activeTool.name} initialInput={activeTool.input} books={books} onUseImage={activeTool.onResult} onCover={(id, cover) => { const book = books.find(item => item.id === id); if (!book) throw new Error("作品已不存在"); updateBook({ ...book, cover, updatedAt: new Date().toISOString() }); }} onClose={() => setActiveTool(null)} /> : <AIToolDialog name={activeTool.name} initialInput={activeTool.input} initialBookId={activeBook.id} books={books} onClose={() => setActiveTool(null)} onSave={["批量生成章节概要", "剧情一致性检查"].includes(activeTool.name) ? undefined : appendToBook} onUseResult={activeTool.onResult} />)}
     {toast && <div role="status" className="toast"><Check size={17} className="text-green-600" />{toast}</div>}
   </div>;
@@ -136,7 +147,7 @@ export function Workspace() {
       <main className="main-workspace">
         {banner && <div className="notice-banner" role="alert"><AlertIcon className="text-[22px] text-[#2080f0]" /><span><button className="underline" onClick={() => feature("客服微信")}>点击添加客服微信</button> 可领取3万字字数包和进交流群领取教程</span><button className="ml-auto shrink-0 text-muted" aria-label="关闭通知横幅" onClick={() => setBanner(false)}><CloseIcon className="text-xl" /></button></div>}
         <div className="workspace-panels">
-          {page === "创意" ? <CreativePanel onOpening={openOpening} onTool={name => setActiveTool({ name })} /> : page === "工作流" ? <WorkflowPanel books={books} /> : page === "剧本" ? <ScriptPage onTool={name => setActiveTool({ name })} /> : page === "AI扫榜" ? <RankingPage /> : page === "提示词" ? <PromptLibraryPage onRun={(name, input) => setActiveTool({ name, input })} /> : page === "知识卡" ? <KnowledgePage /> : page === "课程" ? <CoursesPage /> : page === "创作中心" ? <CreatorCenterPage books={books} /> : page === "星月论坛" ? <ForumPage /> : <>
+          {routeState && !routeState.available ? <section className="library-panel p-6"><h2 className="text-lg font-semibold">此页面暂无对应本地功能</h2><p className="mt-3 text-muted">当前地址保留了原站路由。你仍可从侧栏使用已有的作品编辑、AI 创作、工作流和备份功能。</p><button className="primary-button mt-5 self-start" onClick={() => navigate("作品")}>返回作品</button></section> : routeState?.bookId && !activeBook ? <section className="library-panel p-6"><h2 className="text-lg font-semibold">未找到本地作品</h2><p className="mt-3 text-muted">这个作品未保存在当前浏览器中，请从作品列表打开或恢复备份。</p><button className="primary-button mt-5 self-start" onClick={() => navigate("作品")}>返回作品</button></section> : page === "创意" ? <CreativePanel onOpening={openOpening} onTool={name => setActiveTool({ name })} /> : page === "工作流" ? <WorkflowPanel books={books} route={route} onNavigate={onNavigate} /> : page === "剧本" ? <ScriptPage onTool={name => setActiveTool({ name })} /> : page === "AI扫榜" ? <RankingPage /> : page === "提示词" ? <PromptLibraryPage onRun={(name, input) => setActiveTool({ name, input })} /> : page === "知识卡" ? <KnowledgePage /> : page === "课程" ? <CoursesPage /> : page === "创作中心" ? <CreatorCenterPage books={books} /> : page === "星月论坛" ? <ForumPage /> : <>
             <LibraryPanel books={books} folders={folders} onNew={openCreate} onImport={openImport} onOpening={openOpening} onFolder={() => setDialog("folder")} onOpen={id => { setEditorLaunch({}); setEditing(id); }} onBookAction={openBookAction} onStatus={setStatus} />
             {communityVisible ? <div className="community-column"><CommunityPanel onClose={() => setCommunityVisible(false)} onArticle={title => setInfo({ title, message: "此处展示原站公开文章标题。完整讨论和作者内容请前往星月写作网文社区查看。" })} onShare={() => navigate("星月论坛")} onMore={() => navigate("星月论坛")} onCheckIn={checkIn} /></div> : <button className="subtle-button self-start max-[1199px]:hidden" onClick={() => setCommunityVisible(true)}>显示网文社区</button>}
           </>}

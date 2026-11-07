@@ -1,0 +1,6 @@
+.next
+.tmp
+docs
+tests
+tsconfig.tsbuildinfo
+*.log
