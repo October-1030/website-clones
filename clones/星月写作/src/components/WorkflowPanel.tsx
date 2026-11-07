@@ -25,7 +25,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Modal } from "./Modal";
 import { ContextPicker } from "./ContextPicker";
 import { useLocalState } from "@/lib/use-local-state";
@@ -33,6 +33,7 @@ import { countWritingUnits, formatWritingLength, type WritingLanguage } from "@/
 import type { Book } from "@/types/workspace";
 import { appendWorkflowChapters, appendWorkflowOutput } from "@/lib/workflow-save";
 import { buildWorkflowRoundPrompt } from "@/lib/workflow-rounds";
+import { readWorkflowRunDraft, writeWorkflowRunDraft, type WorkflowRunDraft } from "@/lib/workflow-run-draft";
 import "./workflow-panel.css";
 
 type WorkflowTab = "最热" | "最新" | "精选" | "我的工作流" | "我的收藏";
@@ -305,29 +306,93 @@ function RunnerModal({ workflow, books, initialInput, initialOutput, initialEntr
   onHistory: (entry: WorkflowHistoryEntry) => void;
 }): ReactNode {
   const activeBooks = books.filter(book => book.status === "active");
-  const [input, setInput] = useState(initialInput || "");
-  const [context, setContext] = useState(initialEntry?.context || "");
-  const [roundCount, setRoundCount] = useState(initialEntry?.roundCount || 1);
-  const [completedRounds, setCompletedRounds] = useState<string[]>(initialEntry?.rounds || []);
-  const [savedRounds, setSavedRounds] = useState(0);
-  const latestRounds = useRef(initialEntry?.rounds || []);
-  const [language, setLanguage] = useLocalState<WritingLanguage>("xingyue-output-language", "zh");
-  const [output, setOutput] = useState(initialOutput || "");
-  const [bookId, setBookId] = useState(initialEntry?.bookId || activeBooks[0]?.id || "");
+  const draftIdentity = initialEntry ? `entry:${initialEntry.id}` : `run:${workflow.id}`;
+  const [recovered] = useState(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const draft = readWorkflowRunDraft(window.localStorage, draftIdentity);
+      return draft?.workflowId === workflow.id ? draft : null;
+    } catch { return null; }
+  });
+  const [input, setInput] = useState(recovered?.input ?? initialInput ?? "");
+  const [context, setContext] = useState(recovered?.context ?? initialEntry?.context ?? "");
+  const [roundCount, setRoundCount] = useState(recovered?.roundCount ?? initialEntry?.roundCount ?? 1);
+  const [completedRounds, setCompletedRounds] = useState<string[]>(recovered?.rounds ?? initialEntry?.rounds ?? []);
+  const [savedRounds, setSavedRounds] = useState(recovered?.savedRounds ?? 0);
+  const latestRounds = useRef(recovered?.rounds ?? initialEntry?.rounds ?? []);
+  const [preferredLanguage, setLanguage] = useLocalState<WritingLanguage>("xingyue-output-language", "zh");
+  const [selectedLanguage, setSelectedLanguage] = useState(recovered?.language ?? initialEntry?.language);
+  const language = selectedLanguage ?? preferredLanguage;
+  const [output, setOutput] = useState(recovered?.output ?? initialOutput ?? "");
+  const [bookId, setBookId] = useState(recovered?.bookId ?? initialEntry?.bookId ?? activeBooks[0]?.id ?? "");
   const selectedBook = activeBooks.find(book => book.id === bookId);
-  const [chapterId, setChapterId] = useState(initialEntry?.chapterId || "");
+  const [chapterId, setChapterId] = useState(recovered?.chapterId ?? initialEntry?.chapterId ?? "");
   const [server, setServer] = useState<{ configured: boolean; model: string | null } | null>(null);
   const [connection, setConnection] = useState<"server" | "deepseek">("deepseek");
   const [model, setModel] = useState<"deepseek-v4-flash" | "deepseek-v4-pro">("deepseek-v4-flash");
   const [apiKey, setApiKey] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(initialEntry?.error || "");
-  const [message, setMessage] = useState("");
+  const [error, setError] = useState(recovered?.error ?? initialEntry?.error ?? "");
+  const [message, setMessage] = useState(recovered && (recovered.input || recovered.output || recovered.context)
+    ? recovered.interrupted ? "已恢复离开前的输入和生成内容；生成已停止，不会自动重试。" : "已恢复上次的运行内容。" : "");
+  const [recoveryError, setRecoveryError] = useState("");
   const controllerRef = useRef<AbortController | null>(null);
   const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
-  const latestOutput = useRef(initialOutput || "");
+  const latestOutput = useRef(recovered?.output ?? initialOutput ?? "");
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const connectionChosen = useRef(false);
+  const latestDraft = useRef<WorkflowRunDraft | null>(null);
+  const lastDraft = useRef("");
+
+  const persistDraft = useCallback((reportError = true): boolean => {
+    const draft = latestDraft.current;
+    if (!draft) return true;
+    const checkpoint: WorkflowRunDraft = { ...draft, output: latestOutput.current, rounds: [...latestRounds.current],
+      savedRounds: Math.min(draft.savedRounds, latestRounds.current.length), interrupted: Boolean(controllerRef.current) };
+    const signature = JSON.stringify(checkpoint);
+    if (signature === lastDraft.current) return true;
+    try {
+      writeWorkflowRunDraft(window.localStorage, draftIdentity, checkpoint);
+      lastDraft.current = signature;
+      if (reportError) setRecoveryError("");
+      return true;
+    } catch {
+      if (reportError) setRecoveryError("运行草稿未能保存，请先复制或下载结果，再离开页面。");
+      return false;
+    }
+  }, [draftIdentity]);
+
+  useEffect(() => {
+    latestDraft.current = { workflowId: workflow.id, input, context, output, rounds: completedRounds, roundCount,
+      savedRounds, language, bookId, chapterId, error, interrupted: busy };
+    const timer = window.setTimeout(() => persistDraft(), 250);
+    return () => window.clearTimeout(timer);
+  }, [workflow.id, input, context, output, completedRounds, roundCount, savedRounds, language, bookId, chapterId, error, busy, persistDraft]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => persistDraft(), 1000);
+    const flush = () => { persistDraft(); };
+    const cancel = () => {
+      const controller = controllerRef.current;
+      controllerRef.current = null;
+      const reader = readerRef.current;
+      readerRef.current = null;
+      cancelRequest(controller, reader);
+    };
+    const leave = () => { flush(); cancel(); setBusy(false); };
+    window.addEventListener("beforeunload", flush);
+    window.addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", flush);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("beforeunload", flush);
+      window.removeEventListener("pagehide", leave);
+      document.removeEventListener("visibilitychange", flush);
+      persistDraft(false);
+      cancel();
+    };
+  }, [persistDraft]);
 
   useEffect(() => {
     let active = true;
@@ -336,14 +401,11 @@ function RunnerModal({ workflow, books, initialInput, initialOutput, initialEntr
       .then((status: { configured: boolean; model: string | null }) => {
         if (!active) return;
         setServer(status);
-        if (status.configured) setConnection("server");
+        if (status.configured && !connectionChosen.current) setConnection("server");
       })
       .catch(() => { if (active) setServer({ configured: false, model: null }); });
     return () => {
       active = false;
-      const controller = controllerRef.current;
-      controllerRef.current = null;
-      cancelRequest(controller, readerRef.current);
     };
   }, []);
 
@@ -385,6 +447,7 @@ function RunnerModal({ workflow, books, initialInput, initialOutput, initialEntr
     if (!cleanInput) { setError("请填写运行输入。"); inputRef.current?.focus(); return; }
     if (connection === "deepseek" && !apiKey.trim()) { setError("请先在模型设置中填写 DeepSeek API Key。"); setShowSettings(true); return; }
     if (connection === "server" && !server?.configured) { setError("服务器尚未配置模型，请改用 DeepSeek 并填写 API Key。"); setShowSettings(true); return; }
+    if (!persistDraft()) return;
 
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -514,6 +577,8 @@ function RunnerModal({ workflow, books, initialInput, initialOutput, initialEntr
       window.dispatchEvent(new Event("xingyue-local-change"));
       setMessage(`已将${remaining.length}轮结果分别保存为新章节。`);
       setSavedRounds(completedRounds.length);
+      if (latestDraft.current) latestDraft.current.savedRounds = completedRounds.length;
+      persistDraft();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "章节保存失败，请先下载结果。"); }
   }
 
@@ -545,12 +610,13 @@ function RunnerModal({ workflow, books, initialInput, initialOutput, initialEntr
     <form className="workflow-runner" onSubmit={run}>
       <div className="workflow-runner-heading"><div><span>{workflow.category}</span><p>{workflow.description}</p></div><button type="button" className="subtle-button" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}><Settings2 size={14} />模型设置</button></div>
       {error && <p className="workflow-alert error" role="alert">{error}</p>}
+      {recoveryError && <p className="workflow-alert error" role="alert">{recoveryError}</p>}
       {message && <p className="workflow-alert success" role="status"><Check size={15} />{message}</p>}
       {showSettings && <section className="workflow-model-settings" aria-label="模型设置">
-        <label>连接方式<select className="form-input" value={connection} disabled={busy} onChange={event => setConnection(event.target.value as "server" | "deepseek")}><option value="deepseek">DeepSeek API Key</option><option value="server" disabled={!server?.configured}>{server?.configured ? `服务器模型 · ${server.model}` : "服务器模型（未配置）"}</option></select></label>
-        {connection === "deepseek" && <><label>模型<select className="form-input" value={model} disabled={busy} onChange={event => setModel(event.target.value as typeof model)}><option value="deepseek-v4-flash">DeepSeek V4 Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></label><label>API Key<input className="form-input" type="password" autoComplete="off" maxLength={512} value={apiKey} disabled={busy} onChange={event => setApiKey(event.target.value)} placeholder="填写你的 DeepSeek API Key" /></label><p>密钥只保留在当前窗口状态中，运行工作流时发送到固定的 DeepSeek 接口。</p></>}
+        <label>连接方式<select className="form-input" value={connection} disabled={busy} onChange={event => { connectionChosen.current = true; setConnection(event.target.value as "server" | "deepseek"); }}><option value="deepseek">DeepSeek API Key</option><option value="server" disabled={!server?.configured}>{server?.configured ? `服务器模型 · ${server.model}` : "服务器模型（未配置）"}</option></select></label>
+        {connection === "deepseek" && <><label>模型<select className="form-input" value={model} disabled={busy} onChange={event => { connectionChosen.current = true; setModel(event.target.value as typeof model); }}><option value="deepseek-v4-flash">DeepSeek V4 Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></label><label>API Key<input className="form-input" type="password" autoComplete="off" maxLength={512} value={apiKey} disabled={busy} onChange={event => { connectionChosen.current = true; setApiKey(event.target.value); }} placeholder="填写你的 DeepSeek API Key" /></label><p>密钥只保留在当前窗口状态中，运行工作流时发送到固定的 DeepSeek 接口。</p></>}
       </section>}
-      <label className="workflow-run-input">输出语言<select className="form-input" value={language} disabled={busy} onChange={event => { try { setLanguage(event.target.value as WritingLanguage); } catch { setError("语言设置保存失败，请检查浏览器存储空间。"); } }}><option value="zh">中文</option><option value="en">English（英文）</option></select></label>
+      <label className="workflow-run-input">输出语言<select className="form-input" value={language} disabled={busy} onChange={event => { const next = event.target.value as WritingLanguage; setSelectedLanguage(next); try { setLanguage(next); } catch { setError("语言设置保存失败，请检查浏览器存储空间。"); } }}><option value="zh">中文</option><option value="en">English（英文）</option></select></label>
       <label className="workflow-run-input">循环次数<select className="form-input" value={roundCount} disabled={busy} onChange={event => setRoundCount(Number(event.target.value))}>{Array.from({length:10},(_,index) => <option key={index} value={index + 1}>{index + 1} 轮</option>)}</select><small>每轮承接上一轮结果，单轮目标长度不变；运行会调用模型{roundCount}次。停止后保留已收到内容。</small></label>
       <div className="workflow-context-row">
         <label>保存目标作品<select className="form-input" value={bookId} disabled={busy} onChange={event => { setBookId(event.target.value); setChapterId(""); }}><option value="">不保存到作品</option>{activeBooks.map(book => <option key={book.id} value={book.id}>{book.title}</option>)}</select></label>
@@ -567,7 +633,7 @@ function RunnerModal({ workflow, books, initialInput, initialOutput, initialEntr
         {roundCount > 1 && completedRounds.length > savedRounds && <button type="button" className="primary-button" disabled={!bookId || busy} onClick={saveRounds}>将完成的{completedRounds.length - savedRounds}轮分别保存为新章节</button>}
         {!busy && completedRounds.length > 0 && completedRounds.length < roundCount && <button type="button" className="subtle-button" onClick={() => run(undefined,true)}>从第{completedRounds.length + 1}轮继续</button>}
       </div>
-      <footer className="workflow-modal-footer"><span>{busy ? "可随时停止，已生成内容会保留" : `目标输出约 ${formatWritingLength(workflow.outputLength, language)}`}</span><div>{busy ? <button type="button" className="subtle-button danger" onClick={stop}><Square size={14} />停止</button> : <button type="submit" className="primary-button"><Sparkles size={15} />{output ? "重试" : "运行工作流"}</button>}</div></footer>
+      <footer className="workflow-modal-footer"><span>{busy ? "可随时停止，已生成内容会保留" : `目标输出约 ${formatWritingLength(workflow.outputLength, language)}`}</span><div>{busy ? <button key="stop" type="button" className="subtle-button danger" onClick={event => { event.preventDefault(); stop(); }}><Square size={14} />停止</button> : <button key="run" type="submit" className="primary-button"><Sparkles size={15} />{output ? "重试" : "运行工作流"}</button>}</div></footer>
     </form>
   </Modal>;
 }
@@ -711,8 +777,7 @@ export function WorkflowPanel({ onBack, books = emptyBooks, route, onNavigate }:
 
   function addHistory(entry: WorkflowHistoryEntry): void {
     try {
-      setStoredHistory([entry, ...history].slice(0, 100));
-      if (routeControlled) onNavigate?.("/workflow/execute/" + encodeURIComponent(entry.id));
+      setStoredHistory(current => [entry, ...(Array.isArray(current) ? current : [])].slice(0, 100));
     }
     catch { notify("结果已生成，但历史记录保存失败。"); }
   }
