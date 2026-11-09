@@ -9,6 +9,20 @@ import "./public.css";
 
 type View = "welcome" | "wechat" | "password" | "register" | "reset";
 type Overlay = "terms" | "privacy" | "about" | null;
+const loginHelp = "微信扫码登录暂未开放，请使用已有账号和密码登录。";
+function loginMarkup(html: string, view: "wechat" | "password") {
+  const labelled = html.replace("微信登录 / 注册", "微信（未开放）");
+  return view === "password"
+    ? labelled.replace(/<form\b[^>]*>/, `$&<p class="public-login-help">${loginHelp}</p>`)
+    : labelled.replace("请使用微信扫描二维码登录 / 注册", loginHelp).replace("登录/注册即同意", "");
+}
+const pageTemplates = {
+  ...templates,
+  wechat: loginMarkup(templates.wechat, "wechat"),
+  password: loginMarkup(templates.password, "password"),
+  mobileWechat: loginMarkup(templates.mobileWechat, "wechat"),
+  mobilePassword: loginMarkup(templates.mobilePassword, "password"),
+};
 const EvidenceMarkup = memo(function EvidenceMarkup({ html, floating = false }: { html: string; floating?: boolean }) { return <div className={floating ? "v-binder-follower-content" : undefined} v-placement={floating ? "top" : undefined} dangerouslySetInnerHTML={{ __html: html }} />; });
 function subscribeViewport(callback: () => void) { const media = window.matchMedia("(max-width: 639px)"); media.addEventListener("change", callback); return () => media.removeEventListener("change", callback); }
 const returnKey = "xingyue-login-return";
@@ -31,7 +45,7 @@ export function PublicApp({ authenticated }: { authenticated: boolean }) {
   if (!route.public && authenticated && !route.redirect) return <Workspace route={route.path} onNavigate={navigateHash} />;
   if (route.public && /^\/(bind|creator|lesson)\//.test(route.path)) return <div className="public-site public-unavailable"><Image src="/images/public/logo.jpeg" alt="星月写作" width={60} height={60} /><h1>星月写作</h1><p>此链接需要有效的公开内容参数。</p><a href="#/welcome">返回首页</a></div>;
   const pathname = route.path.split("?")[0];
-  const page = pathname === "/register" ? "register" : pathname === "/reset" ? "reset" : route.path.split("?")[0] === "/login" || route.redirect === "/login" ? "wechat" : "welcome";
+  const page = pathname === "/register" ? "register" : pathname === "/reset" ? "reset" : pathname === "/login" || route.redirect === "/login" ? "password" : "welcome";
   return <PublicPage key={page} initialView={page} authenticated={authenticated} />;
 }
 function PublicPage({ initialView, authenticated }: { initialView: View; authenticated: boolean }) {
@@ -87,8 +101,6 @@ function PublicPage({ initialView, authenticated }: { initialView: View; authent
     const checkbox = root.querySelector<HTMLElement>(".n-checkbox");
     if (checkbox) { checkbox.setAttribute("role", "checkbox"); checkbox.setAttribute("aria-checked", "false"); checkbox.tabIndex = 0; }
     root.querySelectorAll<HTMLElement>(".n-input__eye").forEach(eye => { eye.tabIndex = 0; eye.setAttribute("role", "button"); eye.setAttribute("aria-label", "显示密码"); });
-    const qr = root.querySelector<HTMLImageElement>(".qr-display img");
-    if (qr) { qr.alt = "微信二维码静态占位（不可扫码）"; qr.title = "静态占位，不提供真实微信登录"; }
     root.querySelectorAll<HTMLAnchorElement>("a").forEach(link => {
       const text = link.textContent?.trim();
       if (text === "关于我们") link.classList.add("public-about-trigger");
@@ -186,7 +198,7 @@ function PublicPage({ initialView, authenticated }: { initialView: View; authent
       const target = event.target as HTMLElement;
       if (event.key === "Escape") setCountryOpen(false);
       if ((event.key === "Enter" || event.key === " ") && target.matches('[role="tab"],[role="checkbox"],[role="button"],[role="combobox"]')) { event.preventDefault(); target.click(); }
-    }} ><EvidenceMarkup html={mobile ? templates[({ welcome: "mobileWelcome", wechat: "mobileWechat", password: "mobilePassword", register: "mobileRegister", reset: "mobileReset" } as const)[view]] : templates[view]} /></div>
+    }} ><EvidenceMarkup html={mobile ? pageTemplates[({ welcome: "mobileWelcome", wechat: "mobileWechat", password: "mobilePassword", register: "mobileRegister", reset: "mobileReset" } as const)[view]] : pageTemplates[view]} /></div>
     {countryOpen && <div className="public-country-menu" onClick={event => {
       const option = (event.target as HTMLElement).closest(".n-base-select-option");
       const value = option?.querySelector(".n-base-select-option__content")?.textContent?.trim();

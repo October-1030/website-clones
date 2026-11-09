@@ -4,6 +4,8 @@
 .public-site .n-input.has-value .n-input__placeholder { display: none; }
 .public-site .n-input__input-el::placeholder { color: transparent; }
 .public-site .n-input__eye, .public-site .n-tabs-tab { cursor: pointer; }
+.public-site [data-route="login"] .qrcode-wrapper { display: none; }
+.public-site .public-login-help { margin: 0 0 12px; color: #526174; font-size: 13px; line-height: 1.5; }
 .public-site .n-checkbox--checked .n-checkbox-box { background: #55759b; }
 .public-site .n-checkbox--checked .n-checkbox-box__border { border-color: #55759b; }
 .public-site .n-checkbox--checked .n-checkbox-icon { opacity: 1; }
