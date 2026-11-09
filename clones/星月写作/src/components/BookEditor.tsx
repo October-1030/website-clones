@@ -39,11 +39,13 @@ import {
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 
 import type { Book, Chapter } from "@/types/workspace";
@@ -54,7 +56,12 @@ import { buildContinuityAuditSource } from "@/lib/continuity-audit";
 
 import "./book-editor.css";
 
+export interface BookEditorHandle {
+  flushPendingChapters: () => boolean;
+}
+
 interface BookEditorProps {
+  ref?: Ref<BookEditorHandle>;
   book: Book;
   onChange: (book: Book) => void;
   onBack: () => void;
@@ -182,7 +189,7 @@ function safeLoad<T>(key: string, fallback: T): T {
   }
 }
 
-export function BookEditor({ book, onChange, onBack, onTool, resources, initialPanel, initialChapterId }: BookEditorProps) {
+export function BookEditor({ ref, book, onChange, onBack, onTool, resources, initialPanel, initialChapterId }: BookEditorProps) {
   const normalized = useMemo(() => initialChapters(book), [book]);
   const [activeId, setActiveId] = useState(initialChapterId ?? normalized[0]?.id ?? "");
   const [directoryOpen, setDirectoryOpen] = useState(true);
@@ -287,11 +294,12 @@ export function BookEditor({ book, onChange, onBack, onTool, resources, initialP
     const now = new Date().toISOString();
     try {
       onChangeRef.current({ ...latestBookRef.current, chapters: nextChapters, content: aggregateContent(nextChapters), updatedAt: now });
+      window.localStorage.removeItem(`xingyue-editor-recovery-${book.id}`);
       dirtyRef.current = false;
+      setFailedDraft(null);
       setSavePending(false);
       setLastSaved(now);
       setSaveError("");
-      window.localStorage.removeItem(`xingyue-editor-recovery-${book.id}`);
       return true;
     } catch (error) {
       setFailedDraft(nextChapters);
@@ -301,6 +309,14 @@ export function BookEditor({ book, onChange, onBack, onTool, resources, initialP
       return false;
     }
   }, [book.id]);
+
+  const flushPendingChapters = useCallback(() => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
+    return !dirtyRef.current || persistChapters(latestChaptersRef.current);
+  }, [persistChapters]);
+
+  useImperativeHandle(ref, () => ({ flushPendingChapters }), [flushPendingChapters]);
 
   const commitChapters = useCallback((nextChapters: Chapter[], nextActiveId?: string) => {
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
@@ -357,14 +373,9 @@ export function BookEditor({ book, onChange, onBack, onTool, resources, initialP
   }, [book.id, persistChapters]); // A different book remounts the editor; only recover once for that book.
 
   useEffect(() => {
-    const flush = () => {
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-      if (dirtyRef.current) persistChapters(latestChaptersRef.current);
-    };
-    window.addEventListener("pagehide", flush);
-    return () => window.removeEventListener("pagehide", flush);
-  }, [persistChapters]);
+    window.addEventListener("pagehide", flushPendingChapters);
+    return () => window.removeEventListener("pagehide", flushPendingChapters);
+  }, [flushPendingChapters]);
 
   const patchChapter = useCallback((chapterId: string, patch: Partial<Chapter>, recordUndo = false) => {
     const currentChapters = latestChaptersRef.current;
@@ -582,10 +593,7 @@ export function BookEditor({ book, onChange, onBack, onTool, resources, initialP
   };
 
   const leaveEditor = () => {
-    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = null;
-    if (dirtyRef.current && !persistChapters(latestChaptersRef.current)) return;
-    onBack();
+    if (flushPendingChapters()) onBack();
   };
 
   const filteredChapters = chapters.filter((chapter) => chapter.title.toLowerCase().includes(searchQuery.toLowerCase()));

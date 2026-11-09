@@ -10,7 +10,7 @@ import { ImageDialog } from "./ImageDialog";
 import { TitleTestDialog } from "./TitleTestDialog";
 import { BookDialog } from "./BookDialog";
 import { BookManageDialog } from "./BookManageDialog";
-import { BookEditor } from "./BookEditor";
+import { BookEditor, type BookEditorHandle } from "./BookEditor";
 import { CommunityPanel } from "./CommunityPanel";
 import { CreativePanel } from "./CreativePanel";
 import { GoldenOpeningDialog } from "./GoldenOpeningDialog";
@@ -64,6 +64,7 @@ export function Workspace({ route, onNavigate }: { route?: string; onNavigate?: 
   const [toast, setToast] = useState("");
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const bookEditorRef = useRef<BookEditorHandle>(null);
   const activeBook = books.find(book => book.id === editing);
 
   function notify(message: string) { setToast(message); if (toastTimer.current) clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(""), 2800); }
@@ -104,6 +105,9 @@ export function Workspace({ route, onNavigate }: { route?: string; onNavigate?: 
     } catch { notify("章节保存失败，请检查浏览器存储空间。"); }
   }
   function appendToBook(bookId: string, text: string) {
+    if (bookId === activeBook?.id && bookEditorRef.current?.flushPendingChapters() === false) {
+      throw new Error("当前章节还有未保存的修改，请先在编辑器中重试保存。");
+    }
     const now = new Date().toISOString();
     let saved = false;
     setBooks(current => current.map(book => {
@@ -117,7 +121,7 @@ export function Workspace({ route, onNavigate }: { route?: string; onNavigate?: 
     return saved;
   }
   if (activeBook) return <div className={`workspace editor-workspace theme-${skin} ${mode === "黑夜" ? "dark-mode" : mode === "跟随" ? "system-mode" : ""} ${eyeCare ? "eye-care" : ""}`}>
-    <BookEditor key={activeBook.id} initialPanel={editorLaunch.panel} initialChapterId={editorLaunch.chapterId} book={activeBook} onChange={updateBook} onBack={() => { setEditing(null); setEditorLaunch({}); setActiveTool(null); }} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} resources={<ResourcePanel bookId={activeBook.id} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} />} />
+    <BookEditor ref={bookEditorRef} key={activeBook.id} initialPanel={editorLaunch.panel} initialChapterId={editorLaunch.chapterId} book={activeBook} onChange={updateBook} onBack={() => { setEditing(null); setEditorLaunch({}); setActiveTool(null); }} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} resources={<ResourcePanel bookId={activeBook.id} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} />} />
     {activeTool && (activeTool.name === "书名测试" ? <TitleTestDialog books={books} onClose={() => setActiveTool(null)} onCover={(id, cover) => { const book = books.find(item => item.id === id); if (!book) throw new Error("作品已不存在"); updateBook({ ...book, cover, updatedAt: new Date().toISOString() }); }} /> : ["封面生成器", "AI生成角色图片", "章节配图"].includes(activeTool.name) ? <ImageDialog useImageLabel={activeTool.name === "章节配图" ? "保存章节配图" : "应用到角色卡"} name={activeTool.name} initialInput={activeTool.input} books={books} onUseImage={activeTool.onResult} onCover={(id, cover) => { const book = books.find(item => item.id === id); if (!book) throw new Error("作品已不存在"); updateBook({ ...book, cover, updatedAt: new Date().toISOString() }); }} onClose={() => setActiveTool(null)} /> : <AIToolDialog name={activeTool.name} initialInput={activeTool.input} initialBookId={activeBook.id} books={books} onClose={() => setActiveTool(null)} onSave={["批量生成章节概要", "剧情一致性检查"].includes(activeTool.name) ? undefined : appendToBook} onUseResult={activeTool.onResult} />)}
     {toast && <div role="status" className="toast"><Check size={17} className="text-green-600" />{toast}</div>}
   </div>;
