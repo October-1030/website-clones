@@ -23,7 +23,8 @@ import { WelcomeGuide } from "./WelcomeGuide";
 import { WorkflowPanel } from "./WorkflowPanel";
 import { AlertIcon, BellIcon, BooksIcon, CartIcon, ChartIcon, CourseIcon, ForumIcon, HistoryIcon, IdeaIcon, InfoIcon, KnowledgeIcon, MailIcon, PaletteIcon, PromptIcon, ReceiptIcon, ScriptIcon, UserIcon, WalletIcon, WorkflowIcon, CloseIcon } from "./icons";
 import { useLocalState } from "@/lib/use-local-state";
-import type { Book, BookKind, BookStatus, Folder } from "@/types/workspace";
+import type { ContinuationSource } from "@/lib/continuation-source";
+import type { Book, BookKind, BookStatus, Chapter, Folder } from "@/types/workspace";
 import { workspaceNavigation, workspaceRoute } from "@/lib/public-routes";
 
 const emptyBooks: Book[] = [];
@@ -58,7 +59,7 @@ export function Workspace({ route, onNavigate }: { route?: string; onNavigate?: 
   }
   const [managing, setManaging] = useState<string | null>(null);
   const [editorLaunch, setEditorLaunch] = useState<{ panel?: "import" | "settings"; chapterId?: string }>({});
-  const [activeTool, setActiveTool] = useState<{ name: string; input?: string; onResult?: (text: string) => void } | null>(null);
+  const [activeTool, setActiveTool] = useState<{ name: string; input?: string; onResult?: (text: string) => void; continuation?: ContinuationSource } | null>(null);
   const [about, setAbout] = useState(false);
   const [accountTab, setAccountTab] = useState<AccountTab | null>(null);
   const [toast, setToast] = useState("");
@@ -75,10 +76,12 @@ export function Workspace({ route, onNavigate }: { route?: string; onNavigate?: 
   function checkIn() { const today = new Date().toISOString().slice(0, 10); if (lastCheckIn === today) notify("今天已经签到过了"); else { setLastCheckIn(today); notify("签到成功，已记录到本地"); } }
   function navigate(label: string) { setPage(label); setLocalEditing(null); setDialog(null); setAppearance(false); setEditorLaunch({}); onNavigate?.(workspaceNavigation[label] || "/books"); }
   function feature(title: string) { setAppearance(false); setDialog(null); setInfo({ title, message: `${title}需要连接账号服务。你可以访问原站使用，也可以继续在本地管理和编辑作品。` }); }
-  function createBook(title: string, kind: BookKind, description: string, content = "") {
+  function createBook(title: string, kind: BookKind, description: string, content = "", openingChapters?: Pick<Chapter, "title" | "content">[]) {
     const folderId = folders.find(folder => folder.id === targetFolder)?.id;
-    const book: Book = { id: crypto.randomUUID(), title, kind, description, content, status: "active", updatedAt: new Date().toISOString(), folderId };
-    setBooks([...books, book]); setDialog(null); notify("作品已创建");
+    const updatedAt = new Date().toISOString();
+    const chapters = openingChapters?.map(chapter => ({ ...chapter, id: crypto.randomUUID(), summary: "", updatedAt }));
+    const book: Book = { id: crypto.randomUUID(), title, kind, description, content: chapters ? chapters.map(chapter => chapter.content).join("\n\n") : content, status: "active", updatedAt, folderId, chapters };
+    setBooks(current => [...current, book]); setDialog(null); notify("作品已创建");
     return book.id;
   }
   function setStatus(ids: string[], status: BookStatus) { setBooks(books.map(book => ids.includes(book.id) ? { ...book, status } : book)); notify(status === "active" ? "作品已恢复" : status === "archived" ? "作品已归档" : "已移入回收站，可随时恢复"); }
@@ -121,8 +124,8 @@ export function Workspace({ route, onNavigate }: { route?: string; onNavigate?: 
     return saved;
   }
   if (activeBook) return <div className={`workspace editor-workspace theme-${skin} ${mode === "黑夜" ? "dark-mode" : mode === "跟随" ? "system-mode" : ""} ${eyeCare ? "eye-care" : ""}`}>
-    <BookEditor ref={bookEditorRef} key={activeBook.id} initialPanel={editorLaunch.panel} initialChapterId={editorLaunch.chapterId} book={activeBook} onChange={updateBook} onBack={() => { setEditing(null); setEditorLaunch({}); setActiveTool(null); }} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} resources={<ResourcePanel bookId={activeBook.id} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} />} />
-    {activeTool && (activeTool.name === "书名测试" ? <TitleTestDialog books={books} onClose={() => setActiveTool(null)} onCover={(id, cover) => { const book = books.find(item => item.id === id); if (!book) throw new Error("作品已不存在"); updateBook({ ...book, cover, updatedAt: new Date().toISOString() }); }} /> : ["封面生成器", "AI生成角色图片", "章节配图"].includes(activeTool.name) ? <ImageDialog useImageLabel={activeTool.name === "章节配图" ? "保存章节配图" : "应用到角色卡"} name={activeTool.name} initialInput={activeTool.input} books={books} onUseImage={activeTool.onResult} onCover={(id, cover) => { const book = books.find(item => item.id === id); if (!book) throw new Error("作品已不存在"); updateBook({ ...book, cover, updatedAt: new Date().toISOString() }); }} onClose={() => setActiveTool(null)} /> : <AIToolDialog name={activeTool.name} initialInput={activeTool.input} initialBookId={activeBook.id} books={books} onClose={() => setActiveTool(null)} onSave={["批量生成章节概要", "剧情一致性检查"].includes(activeTool.name) ? undefined : appendToBook} onUseResult={activeTool.onResult} />)}
+    <BookEditor ref={bookEditorRef} key={activeBook.id} initialPanel={editorLaunch.panel} initialChapterId={editorLaunch.chapterId} book={activeBook} onChange={updateBook} onBack={() => { setEditing(null); setEditorLaunch({}); setActiveTool(null); }} onTool={(name, context, onResult, continuation) => setActiveTool({ name, input: context, onResult, continuation })} resources={<ResourcePanel bookId={activeBook.id} onTool={(name, context, onResult) => setActiveTool({ name, input: context, onResult })} />} />
+    {activeTool && (activeTool.name === "书名测试" ? <TitleTestDialog books={books} onClose={() => setActiveTool(null)} onCover={(id, cover) => { const book = books.find(item => item.id === id); if (!book) throw new Error("作品已不存在"); updateBook({ ...book, cover, updatedAt: new Date().toISOString() }); }} /> : ["封面生成器", "AI生成角色图片", "章节配图"].includes(activeTool.name) ? <ImageDialog useImageLabel={activeTool.name === "章节配图" ? "保存章节配图" : "应用到角色卡"} name={activeTool.name} initialInput={activeTool.input} books={books} onUseImage={activeTool.onResult} onCover={(id, cover) => { const book = books.find(item => item.id === id); if (!book) throw new Error("作品已不存在"); updateBook({ ...book, cover, updatedAt: new Date().toISOString() }); }} onClose={() => setActiveTool(null)} /> : <AIToolDialog name={activeTool.name} initialInput={activeTool.input} initialBookId={activeBook.id} continuation={activeTool.continuation} books={books} onClose={() => setActiveTool(null)} onSave={["批量生成章节概要", "剧情一致性检查"].includes(activeTool.name) ? undefined : appendToBook} onUseResult={activeTool.onResult} />)}
     {toast && <div role="status" className="toast"><Check size={17} className="text-green-600" />{toast}</div>}
   </div>;
   return <div className={`workspace theme-${skin} ${mode === "黑夜" ? "dark-mode" : mode === "跟随" ? "system-mode" : ""} ${eyeCare ? "eye-care" : ""}`}>
@@ -162,7 +165,7 @@ export function Workspace({ route, onNavigate }: { route?: string; onNavigate?: 
     <nav className="mobile-nav" aria-label="底部导航">{navigation.slice(0, 4).map(({ label, Icon }) => <button className={page === label ? "active" : ""} key={label} onClick={() => navigate(label)}><span><Icon className="text-xl" /></span>{label}</button>)}<button onClick={() => setDialog("mobile")}><span><MoreHorizontal size={22} /></span>更多</button></nav>
     {appearance && <><button className="appearance-backdrop" aria-label="关闭外观设置" onClick={() => setAppearance(false)} /><AppearancePanel skin={skin} mode={mode} eyeCare={eyeCare} onSkin={setSkin} onMode={setMode} onEyeCare={() => setEyeCare(!eyeCare)} /></>}
     {(!guided || showGuide) && <WelcomeGuide onSkip={leaveGuide} onCreate={openOpening} onImport={openImport} />}
-    {dialog === "opening" && <GoldenOpeningDialog books={books} onClose={() => setDialog(null)} onSave={(title, description, content) => { const id = createBook(title, "novel", description, content); setPage("作品"); setEditing(id); }} />}
+    {dialog === "opening" && <GoldenOpeningDialog books={books} onClose={() => setDialog(null)} onSave={(title, description, content, chapters) => { const id = createBook(title, "novel", description, content, chapters); setPage("作品"); setEditing(id); }} />}
     {dialog === "create" && <BookDialog onClose={() => setDialog(null)} onCreate={createBook} />}
     {managing && books.find(book => book.id === managing) && <BookManageDialog book={books.find(book => book.id === managing)!} folders={folders} onChange={updateBook} onClose={() => setManaging(null)} />}
     {dialog === "folder" && <Modal title="新建文件夹" onClose={() => setDialog(null)}><form onSubmit={e => { e.preventDefault(); if (!folderName.trim()) return; setFolders([...folders, { id: crypto.randomUUID(), name: folderName.trim() }]); setFolderName(""); setDialog(null); notify("文件夹已创建"); }}><input className="form-input" autoFocus placeholder="请输入文件夹名称" aria-label="文件夹名称" value={folderName} onChange={e => setFolderName(e.target.value)} maxLength={30} required /><div className="mt-5 flex justify-end gap-3"><button type="button" className="subtle-button" onClick={() => setDialog(null)}>取消</button><button className="primary-button" type="submit">创建</button></div></form></Modal>}

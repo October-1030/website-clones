@@ -50,7 +50,7 @@ import {
 
 import type { Book, Chapter } from "@/types/workspace";
 import { applyEditorRecovery, createEditorRecoveryDraft, parseEditorRecoveryDraft } from "@/lib/editor-recovery";
-import { buildContinuationSource } from "@/lib/continuation-source";
+import { buildContinuationSource, defaultContinuationChapterCount, type ContinuationSource } from "@/lib/continuation-source";
 import { applyGeneratedChapterSummaries, buildChapterSummaryRequest } from "@/lib/chapter-summary-batch";
 import { buildContinuityAuditSource } from "@/lib/continuity-audit";
 
@@ -65,7 +65,7 @@ interface BookEditorProps {
   book: Book;
   onChange: (book: Book) => void;
   onBack: () => void;
-  onTool: (name: string, context?: string, onResult?: (text: string) => void) => void;
+  onTool: (name: string, context?: string, onResult?: (text: string) => void, continuation?: ContinuationSource) => void;
   resources?: ReactNode;
   initialPanel?: "import" | "settings";
   initialChapterId?: string;
@@ -449,8 +449,9 @@ export function BookEditor({ ref, book, onChange, onBack, onTool, resources, ini
 
   const runTool = (name: string, chapter = activeChapter) => {
     if (!chapter) return;
-    const source = name === "AI续写正文"
-      ? buildContinuationSource(latestChaptersRef.current, chapter.id)
+    const continuation = name === "AI续写正文" ? { chapterId: chapter.id, chapters: latestChaptersRef.current } : undefined;
+    const source = continuation
+      ? buildContinuationSource(continuation.chapters, chapter.id, 24000, defaultContinuationChapterCount)
       : `章节标题：${chapter.title}\n\n${chapter.content}`;
     onTool(name, source, (text) => {
       if (!text.trim()) return;
@@ -459,7 +460,7 @@ export function BookEditor({ ref, book, onChange, onBack, onTool, resources, ini
         const current = latestChaptersRef.current.find((item) => item.id === chapter.id);
         if (current) patchChapter(chapter.id, { content: `${current.content}${current.content ? "\n\n" : ""}${text.trim()}` }, true);
       }
-    });
+    }, continuation);
   };
 
   const runSummaryBatch = () => {

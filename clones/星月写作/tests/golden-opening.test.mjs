@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultOpening, validateOpening, buildOpeningPrompt, buildToolPrompt, buildWritingSystemPrompt, countWritingUnits, formatWritingLength } from "../src/lib/golden-opening.ts";
+import { defaultOpening, validateOpening, buildOpeningPrompt, buildToolPrompt, buildWritingSystemPrompt, countWritingUnits, formatWritingLength, splitOpeningChapters } from "../src/lib/golden-opening.ts";
 import { readSseData } from "../src/lib/chat-stream.ts";
 
 test("prompt preserves custom requirements and associated context", () => {
@@ -27,6 +27,58 @@ test("English novel presets use English prose instructions and word counts", () 
     assert.match(prompt, /English chapter titles and novel prose/);
     assert.match(prompt, /主角是一名邮递员/);
     assert.doesNotMatch(prompt, /创作中文小说|1000 字/);
+  }
+});
+
+test("three-chapter opening follows explicit plans, linked material, and later plot boundaries in both languages", () => {
+  const brief = {
+    ...defaultOpening,
+    preset: "three",
+    theme: "海边悬疑",
+    chapterPlans: [" 收到无名信 ", "", "挂上旧门牌"],
+    context: "备忘录：第二章在渡口找到邮袋。人物卡：邮差怕水。世界规则：退潮后才能过桥。",
+  };
+  const chinese = validateOpening(brief);
+  assert.deepEqual(chinese.chapterPlans, ["收到无名信", "", "挂上旧门牌"]);
+  const chinesePrompt = buildOpeningPrompt(chinese);
+  assert.match(chinesePrompt, /第1章细纲：收到无名信\n第3章细纲：挂上旧门牌/);
+  assert.match(chinesePrompt, /没单独填写的章节，从关联备忘录中取用对应章纲/);
+  assert.match(chinesePrompt, /后续章节的情节和揭示保留到原定章节/);
+  assert.match(chinesePrompt, /第1章 章名.*第2章 章名.*第3章 章名/);
+  assert.ok(chinesePrompt.includes(brief.context));
+  const englishPrompt = buildOpeningPrompt(validateOpening({ ...brief, language: "en" }));
+  assert.match(englishPrompt, /Chapter 1 plan: 收到无名信\nChapter 3 plan: 挂上旧门牌/);
+  assert.match(englishPrompt, /linked notes/);
+  assert.match(englishPrompt, /Leave later plot beats and reveals for their intended chapters/);
+  assert.match(englishPrompt, /Chapter 1: Title, Chapter 2: Title, and Chapter 3: Title/);
+  assert.ok(englishPrompt.includes(brief.context));
+  assert.doesNotMatch(buildOpeningPrompt({ ...chinese, preset: "first" }), /第3章细纲|后续章节的情节/);
+  assert.doesNotMatch(buildOpeningPrompt({ ...chinese, useCustom: true, customPrompt: "只写一幕" }), /第3章细纲|后续章节的情节/);
+});
+
+test("invalid chapter plans are rejected and legacy inputs need no new fields", () => {
+  const brief = { ...defaultOpening, preset: "three", theme: "悬疑" };
+  assert.equal(validateOpening(brief).chapterPlans, undefined);
+  for (const chapterPlans of [[], ["", ""], ["", 2, ""], ["", "x".repeat(1001), ""], Array(3)]) {
+    assert.throws(() => validateOpening({ ...brief, chapterPlans }), /前三章细纲格式有误/);
+  }
+});
+
+test("opening results split only into three consecutive complete chapters and retain prose", () => {
+  const chinese = "## 第一章 潮声\n\n她拆开那封信。\n\n渡口仍亮着灯。\n\n第2章：渡口\n他找到了邮袋。\n第三章 旧门牌\n海水漫上石阶。";
+  assert.deepEqual(splitOpeningChapters(chinese), [
+    { title: "第一章 潮声", content: "她拆开那封信。\n\n渡口仍亮着灯。" },
+    { title: "第2章：渡口", content: "他找到了邮袋。" },
+    { title: "第三章 旧门牌", content: "海水漫上石阶。" },
+  ]);
+  const english = "# Chapter 1: The Letter\r\n\r\nShe opened it.\r\n\r\nThe light stayed on.\r\n## CHAPTER 2: The Ferry\r\nHe found the bag.\r\nChapter 3: The Plate\r\nThe tide rose.";
+  assert.deepEqual(splitOpeningChapters(english), [
+    { title: "Chapter 1: The Letter", content: "She opened it.\r\n\r\nThe light stayed on." },
+    { title: "CHAPTER 2: The Ferry", content: "He found the bag." },
+    { title: "Chapter 3: The Plate", content: "The tide rose." },
+  ]);
+  for (const incomplete of [`开篇说明\n${chinese}`, chinese.replace("第2章", "第3章"), chinese.replace("他找到了邮袋。", ""), `${chinese}\n第四章\n钟声。`, "第1章 潮声\n她拆开那封信。"]) {
+    assert.equal(splitOpeningChapters(incomplete), undefined);
   }
 });
 
