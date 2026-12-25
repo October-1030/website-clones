@@ -1,0 +1,72 @@
+.field {
+  display: grid;
+  gap: 6px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 11px;
+  color: var(--ink-600);
+}
+
+.field:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-soft);
+}
+
+.row, .preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.preview {
+  padding: 5px 0;
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.preview img {
+  object-fit: cover;
+  object-position: top;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.viewer {
+  margin: auto;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: white;
+}
+
+.viewer::backdrop {
+  background: rgb(10 15 30 / 60%);
+}
+
+.viewer .row {
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+
+.viewport {
+  max-width: 86vw;
+  max-height: 76dvh;
+  overflow: auto;
+}
+
+.fit {
+  max-width: 86vw;
+  max-height: 76dvh;
+  object-fit: contain;
+  width: auto;
+  height: auto;
+}
+
+.large {
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+}

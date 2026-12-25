@@ -1,6 +1,7 @@
 import "server-only";
 
 import { MAX_HISTORY_CHARS, MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS, type ChatMessage, type ChatReply } from "@/lib/chat";
+import { buildTextRequest } from "./text-request";
 
 const supportedModels = new Set(["MiniMax-M2", "MiniMax-M2.1", "MiniMax-M2.1-highspeed", "MiniMax-M2.5", "MiniMax-M2.5-highspeed", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M3"]);
 const maxBodyBytes = 96 * 1024;
@@ -111,7 +112,7 @@ export async function generateReply(messages: ChatMessage[], signal: AbortSignal
       redirect: "error",
       cache: "no-store",
       headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: config.model, messages: [{ role: "system", content: systemPrompt }, ...messages], max_tokens: 2048, temperature: 0.7, reasoning_split: true, stream: false }),
+      body: JSON.stringify(buildTextRequest(config.model, messages, systemPrompt)),
       signal: AbortSignal.any([signal, AbortSignal.timeout(55000)]),
     });
     payload = await response.json();

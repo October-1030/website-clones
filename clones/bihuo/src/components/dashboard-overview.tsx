@@ -3,16 +3,20 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { DashIcon } from "@/components/dashboard-icons";
+import { useAnalyticsClock } from "@/components/analytics-clock";
+import type { GeoWorkflowData } from "@/lib/geo-workflow";
+import type { Company } from "@/lib/workspace-data";
+import { localDateKey, overviewAnalytics, platformShares } from "@/lib/workflow-analytics";
 import "./dashboard-overview.css";
 
 const allCompanies = "全部公司 · 汇总";
 
 const metricHelp = {
-  搜索问题: "问题库里的搜索问题总数。文章围绕问题生成，收录检查也按问题逐个到各 AI 平台去查，所以它是整条链路的起点。",
+  搜索问题: "当前公司与项目范围内已入库的搜索问题总数。生成任务里尚未确认入库的候选问题不计入；问题可用于文章创作与人工收录登记。",
   文章: "已创建的文章总数，包含由搜索问题生成的和手动创建的。",
-  发布成功: "发布成功的次数。同一篇文章发到多个平台会分别计一次，所以次数通常多于文章篇数。",
-  "AI 收录检查": "在各 AI 平台执行的收录检查次数（一个问题在一个平台查一次记一次），不等于「有多少内容被收录」。下方一行是其中真正查到收录的问题数及其占问题总数的比例。",
-  自有文章被引用: "收录检查结果中引用到你自己文章的次数。下方一行是这些引用来自多少篇不重复的文章——同样是 22 次，来自 6 篇和来自 22 篇含义完全不同。",
+  发布成功: "已手动登记发布成功且提供有效链接的任务数。未经外部平台核验。",
+  "AI 收录检查": "本机登记和导入的收录记录总数，包含待确认、未发现和已收录状态；没有进行联网核验，不代表真实执行过平台查询。",
+  关联文章收录: "登记命中或已收录，并关联当前范围内仍存在的自有文章的记录数；不是联网验证的引用结果。删除的文章不再计入。",
 };
 
 function OverviewHelp({ label, description }: { label: string; description: string }) {
@@ -52,15 +56,13 @@ function OverviewHelp({ label, description }: { label: string; description: stri
   );
 }
 
-function CompanyScopeSelect({ companies }: { companies: string[] }) {
-  const [selectedScope, setSelectedScope] = useState(allCompanies);
+function ScopeSelect({ options, selectedValue, onSelect, label }: { options: { value: string; label: string }[]; selectedValue: string; onSelect: (value: string) => void; label: string }) {
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const selectRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
-  const options = [allCompanies, ...new Set(companies.filter((company) => company && company !== allCompanies))];
-  const selected = options.includes(selectedScope) ? selectedScope : allCompanies;
+  const selected = options.find((option) => option.value === selectedValue) ?? options[0];
 
   useEffect(() => {
     if (!isOpen) return;
@@ -75,8 +77,8 @@ function CompanyScopeSelect({ companies }: { companies: string[] }) {
     return () => document.removeEventListener("pointerdown", closeOutside);
   }, [isOpen]);
 
-  function selectOption(option: string) {
-    setSelectedScope(option);
+  function selectOption(option: { value: string; label: string }) {
+    onSelect(option.value);
     setIsOpen(false);
     buttonRef.current?.focus();
   }
@@ -104,7 +106,7 @@ function CompanyScopeSelect({ companies }: { companies: string[] }) {
 
     if (isOpen && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
-      selectOption(options[activeIndex] ?? allCompanies);
+      selectOption(options[activeIndex] ?? options[0]);
     }
   }
 
@@ -120,7 +122,7 @@ function CompanyScopeSelect({ companies }: { companies: string[] }) {
         ref={buttonRef}
         type="button"
         role="combobox"
-        aria-label="数据总览公司范围"
+        aria-label={`数据总览${label}`}
         aria-controls={listId}
         aria-expanded={isOpen}
         aria-haspopup="listbox"
@@ -132,21 +134,21 @@ function CompanyScopeSelect({ companies }: { companies: string[] }) {
         }}
         onKeyDown={handleKeyDown}
       >
-        <span className={`block size-[6.4px] shrink-0 rounded-full ${selected === allCompanies ? "overview-scope-dot bg-[var(--cv-up)]" : "bg-[var(--cv-text-soft)]"}`} />
-        <span className="min-w-0 flex-1 truncate">{selected}</span>
+        <span className={`block size-[6.4px] shrink-0 rounded-full ${selected.value === "" ? "overview-scope-dot bg-[var(--cv-up)]" : "bg-[var(--cv-text-soft)]"}`} />
+        <span className="min-w-0 flex-1 truncate">{selected.label}</span>
         <DashIcon name="chevronDown" className={`text-[14px] text-[var(--cv-text-soft)] transition-transform ${isOpen ? "rotate-180" : ""}`} />
       </button>
       {isOpen && (
         <ul
           id={listId}
           role="listbox"
-          aria-label="公司范围"
+          aria-label={label}
           className="absolute top-[calc(100%+8px)] right-0 z-20 max-h-[240px] w-full overflow-y-auto rounded-[4px] border border-[var(--cv-line)] bg-[var(--cv-surface)] py-[6px] shadow-[0_2px_12px_0_#0000001a]"
         >
           {options.map((option, index) => (
             <li
               id={`${listId}-${index}`}
-              key={option}
+              key={option.value}
               role="option"
               aria-selected={option === selected}
               className={`cursor-pointer px-[20px] py-[7px] text-[13px] leading-[20px] ${index === activeIndex ? "bg-[var(--cv-surface-muted)]" : ""} ${option === selected ? "font-semibold text-[var(--cv-signal)]" : "text-[var(--cv-text)]"}`}
@@ -154,7 +156,7 @@ function CompanyScopeSelect({ companies }: { companies: string[] }) {
               onMouseEnter={() => setActiveIndex(index)}
               onClick={() => selectOption(option)}
             >
-              {option}
+              {option.label}
             </li>
           ))}
         </ul>
@@ -163,7 +165,7 @@ function CompanyScopeSelect({ companies }: { companies: string[] }) {
   );
 }
 
-function MetricNode({ label, value = 0, isRoot = false, note }: { label: keyof typeof metricHelp; value?: number; isRoot?: boolean; note?: string }) {
+function MetricNode({ label, value = 0, isRoot = false, note, change }: { label: keyof typeof metricHelp; value?: number; isRoot?: boolean; note?: string; change: string }) {
   return (
     <div className={`flex flex-col gap-[4.8px] ${isRoot ? "min-w-0" : "min-w-[152px]"}`}>
       <span className={`flex items-center gap-[4.8px] text-[var(--cv-text-muted)] ${isRoot ? "text-[14px] leading-[21px]" : "text-[13px] leading-[19.5px]"}`}>
@@ -174,7 +176,7 @@ function MetricNode({ label, value = 0, isRoot = false, note }: { label: keyof t
         <span className={`font-[family-name:var(--cv-mono)] leading-[1.02] font-bold tracking-[-0.035em] text-[var(--cv-ink)] tabular-nums ${isRoot ? "text-[64px] max-[900px]:text-[48px]" : "text-[36px] max-[900px]:text-[30px]"}`}>{value}</span>
         {!isRoot && label !== "文章" && <span className="text-[14px] text-[var(--cv-text-soft)]">次</span>}
       </span>
-      <span className="font-[family-name:var(--cv-mono)] text-[12px] leading-[18px] font-semibold text-[var(--cv-text-soft)]">0% 较上周</span>
+      <span className="font-[family-name:var(--cv-mono)] text-[12px] leading-[18px] font-semibold text-[var(--cv-text-soft)]">{change}</span>
       {note && <span className="mt-[2.4px] text-[12px] leading-[18px] text-[var(--cv-text-soft)]">{note}</span>}
     </div>
   );
@@ -197,9 +199,21 @@ function BranchTag({ children }: { children: string }) {
   );
 }
 
-interface OverviewMetrics { questions: number; articles: number; published: number; indexChecks: number; citations: number }
+interface DashboardOverviewProps {
+  companies: Company[];
+  selectedCompanyId: string;
+  selectedProjectId: string;
+  onSelectCompany: (id: string) => void;
+  onSelectProject: (id: string) => void;
+  data: GeoWorkflowData;
+}
 
-export function DashboardOverview({ companies = [], metrics = { questions: 0, articles: 0, published: 0, indexChecks: 0, citations: 0 } }: { companies?: string[]; metrics?: OverviewMetrics }) {
+export function DashboardOverview({ companies, selectedCompanyId, selectedProjectId, onSelectCompany, onSelectProject, data }: DashboardOverviewProps) {
+  const now = useAnalyticsClock();
+  const metrics = overviewAnalytics(data, now ?? new Date(0));
+  const shares = platformShares(data);
+  const selectedCompany = companies.find((company) => company.id === selectedCompanyId);
+  const dateLabel = now ? localDateKey(now) : "—";
   return (
     <section aria-label="数据总览" className="relative w-full border border-[var(--cv-line)] bg-[var(--cv-surface)] text-[var(--cv-text)]">
       <header className="flex flex-wrap items-end justify-between gap-x-[24px] gap-y-[16px] px-[28px] pt-[28px] pb-[24px]">
@@ -209,14 +223,15 @@ export function DashboardOverview({ companies = [], metrics = { questions: 0, ar
           <p className="mt-[8px] text-[15px] leading-[22.5px] text-[var(--cv-text-muted)]">围绕搜索问题，一边产内容，一边查收录</p>
         </div>
         <div className="flex flex-wrap items-center gap-[9.6px]">
-          <CompanyScopeSelect companies={companies} />
-          <time dateTime="2026-08-31" className="rounded-full border border-[var(--cv-line-strong)] bg-[var(--cv-surface)] px-[14.4px] py-[7.2px] font-[family-name:var(--cv-mono)] text-[13px] leading-[19.5px] text-[var(--cv-text-muted)]">截至 2026-08-31</time>
+          <ScopeSelect options={[{ value: "", label: allCompanies }, ...companies.map((company) => ({ value: company.id, label: company.name }))]} selectedValue={selectedCompanyId} onSelect={onSelectCompany} label="公司范围" />
+          {selectedCompany && <ScopeSelect options={[{ value: "", label: "全部项目 · 汇总" }, ...selectedCompany.projects.map((project) => ({ value: project.id, label: project.name }))]} selectedValue={selectedProjectId} onSelect={onSelectProject} label="项目范围" />}
+          <time dateTime={now ? dateLabel : undefined} className="rounded-full border border-[var(--cv-line-strong)] bg-[var(--cv-surface)] px-[14.4px] py-[7.2px] font-[family-name:var(--cv-mono)] text-[13px] leading-[19.5px] text-[var(--cv-text-muted)]">截至 {dateLabel}</time>
         </div>
       </header>
 
       <div className="grid grid-cols-[auto_88px_minmax(0,1fr)] items-center px-[28px] pb-[28px] max-[1100px]:grid-cols-[minmax(0,1fr)] max-[1100px]:gap-[20px]">
         <div className="pr-[20px] max-[1100px]:pr-0">
-          <MetricNode label="搜索问题" value={metrics.questions} isRoot />
+          <MetricNode label="搜索问题" value={metrics.questions} change={now ? metrics.changes.questions.label : "正在计算时间范围"} isRoot />
           <p className="mt-[14.4px] max-w-[176px] text-[12px] leading-[18px] text-[var(--cv-text-soft)] max-[1100px]:max-w-none">问题是起点：内容围着它写，收录也围着它查</p>
         </div>
         <div aria-hidden="true" className="min-h-[208px] self-stretch max-[1100px]:hidden">
@@ -228,15 +243,15 @@ export function DashboardOverview({ companies = [], metrics = { questions: 0, ar
         </div>
         <div className="flex flex-col gap-px rounded-[8px] border border-[var(--cv-line)] bg-[var(--cv-line)]">
           <div className="flex items-center rounded-t-[8px] bg-[var(--cv-surface)] px-[22.4px] py-[20px] max-[900px]:flex-wrap max-[900px]:gap-[16px]">
-            <MetricNode label="文章" value={metrics.articles} note={metrics.questions ? `来自 ${metrics.questions} 个本机搜索问题` : "暂无问题"} />
+            <MetricNode label="文章" value={metrics.articles} change={now ? metrics.changes.articles.label : "正在计算时间范围"} note={`关联 ${metrics.linkedQuestionCount} 个搜索问题`} />
             <BranchLink>发布到各平台</BranchLink>
-            <MetricNode label="发布成功" value={metrics.published} />
+            <MetricNode label="发布成功" value={metrics.published} change="按手动登记的回执统计" note="待发布和审核中不计入" />
             <BranchTag>内容生产</BranchTag>
           </div>
           <div className="flex items-center rounded-b-[8px] bg-[var(--cv-surface)] px-[22.4px] py-[20px] max-[900px]:flex-wrap max-[900px]:gap-[16px]">
-            <MetricNode label="AI 收录检查" value={metrics.indexChecks} />
+            <MetricNode label="AI 收录检查" value={metrics.indexChecks} change={now ? metrics.changes.indexChecks.label : "正在计算时间范围"} note={`本机记录 · 其中 ${metrics.included} 条标为已收录`} />
             <BranchLink>命中自有文章</BranchLink>
-            <MetricNode label="自有文章被引用" value={metrics.citations} />
+            <MetricNode label="关联文章收录" value={metrics.citations} change={now ? metrics.changes.citations.label : "正在计算时间范围"} note={`本机记录 · 涉及 ${metrics.citedArticles} 篇现存文章`} />
             <BranchTag>可见性监测</BranchTag>
           </div>
         </div>
@@ -246,10 +261,16 @@ export function DashboardOverview({ companies = [], metrics = { questions: 0, ar
         <div className="mb-[14.4px] flex flex-wrap items-baseline justify-between gap-[12px]">
           <span className="inline-flex items-center gap-[4.8px] text-[13px] leading-[19.5px] font-medium tracking-[0.12em] text-[var(--cv-text-muted)]">
             各 AI 平台收录占比
-            <OverviewHelp label="各 AI 平台收录占比" description="各 AI 平台查到的收录记录占全部平台收录记录的比例。" />
+            <OverviewHelp label="各 AI 平台收录占比" description="仅统计本机标记为已收录且填写有效 HTTP(S) 证据链接的记录。占比为该平台条数除以所有平台的此类记录总数，未经联网核验。" />
           </span>
         </div>
-        <p className="text-[14px] leading-[21px] text-[var(--cv-text-soft)]">{metrics.citations ? `本机已记录 ${metrics.citations} 条自有文章收录或引用证据` : "还没有平台收录记录，发布内容后这里会亮起"}</p>
+        {shares.total ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="平台人工登记收录占比">
+          {shares.shares.map((share) => <div key={share.platform} className="rounded-lg border border-[var(--cv-line)] px-3 py-2 text-sm">
+            <div className="flex justify-between gap-3"><span>{share.platform}</span><span className="font-[family-name:var(--cv-mono)]">{share.percentage.toFixed(1)}%</span></div>
+            <p className="mt-1 text-xs text-[var(--cv-text-soft)]">{share.count} / {shares.total} 条含链接登记</p>
+          </div>)}
+        </div> : <p className="text-[14px] leading-[21px] text-[var(--cv-text-soft)]">暂无含有效证据链接的收录登记</p>}
+        <p className="mt-3 text-xs leading-5 text-[var(--cv-text-soft)]">人工登记，未经联网核验。{shares.missingEvidence > 0 ? `${shares.missingEvidence} 条已收录登记未提供有效 HTTP(S) 链接，不计入占比。` : ""}周变化按本地日期比较近 7 日与前 7 日新增，排除无效或未来时间。</p>
       </div>
     </section>
   );

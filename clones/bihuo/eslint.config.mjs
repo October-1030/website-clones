@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
     "clones/**",
     ".tmp/**",
     ".worktrees/**",
+    // Archived third-party release artifacts are inert research input, not app source.
+    "docs/research/**",
   ]),
 ]);
 

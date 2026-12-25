@@ -4,6 +4,7 @@ export interface GeoProject {
   type: "product" | "ip";
   keywords: string[];
   targetWords: string[];
+  accountRoster?: { platform: string; account: string }[];
   createdAt: string;
   updatedAt: string;
 }
@@ -40,7 +41,7 @@ export const workflowRoutes: Record<string, string> = {
   生成文章: "#/article",
   授权账号: "#/media-account",
   创建发布: "#/publication-task",
-  客户端发布: "#/device-management",
+  客户端发布: "#/desktop",
   收录查询: "#/collected-history",
 };
 
@@ -53,6 +54,9 @@ export const navigationRoutes: Record<string, string> = {
   文章创作: "#/article-task",
   文章管理: "#/article",
   数字人视频: "#/digital-human",
+  发布账号: "#/media-account",
+  账号与作品数据: "#/performance",
+  "桌面助手与 MCP": "#/desktop",
   自媒体发布: "#/publication-task",
   媒体投稿: "#/media-submission",
   上榜监测: "#/ranking-monitor",
@@ -80,6 +84,8 @@ export const featureRoutes: Record<string, { title: string; description: string;
   "#/article": { title: "文章管理", description: "查看和维护已生成的文章内容。", action: "新增文章" },
   "#/digital-human": { title: "数字人视频", description: "管理数字人口播视频任务和素材。", action: "创建视频任务" },
   "#/media-account": { title: "发布账号", description: "管理自媒体平台的发布授权。", action: "授权账号" },
+  "#/performance": { title: "账号与作品数据", description: "按账号、作品和平台查看发布回执。", action: "查看数据" },
+  "#/desktop": { title: "桌面助手与 MCP", description: "本机工作流和只读工具。", action: "管理" },
   "#/publication-task": { title: "发布任务", description: "创建并查看多平台内容发布任务。", action: "创建发布任务" },
   "#/media-submission": { title: "媒体投稿", description: "管理媒体渠道和内容投稿记录。", action: "创建投稿记录" },
   "#/ranking-monitor": { title: "上榜监测", description: "记录品牌与内容在 AI 平台的上榜情况。", action: "创建监测任务" },
@@ -93,8 +99,8 @@ export const featureRoutes: Record<string, { title: string; description: string;
   "#/keys": { title: "密钥管理", description: "记录非敏感配置说明；请勿在本机记录中填写真实密钥。", action: "新增配置说明" },
   "#/integrations": { title: "第三方开放配置", description: "记录第三方平台的对接配置。", action: "新增开放配置" },
   "#/models": { title: "大模型配置", description: "记录本机大模型服务的使用配置。", action: "新增模型配置" },
-  "#/credits": { title: "积分明细", description: "记录本机模拟的积分变化说明。", action: "新增积分记录" },
-  "#/orders": { title: "我的订单", description: "记录本机模拟的订单信息。", action: "新增订单记录" },
+  "#/credits": { title: "积分明细", description: "积分计费暂未接入，可保留计费规则的准备备注。", action: "新增准备备注" },
+  "#/orders": { title: "我的订单", description: "支付与订单服务暂未接入，不会生成真实订单或扣款。", action: "新增准备备注" },
 };
 
 export const integrationRequirements: Record<string, string[]> = {

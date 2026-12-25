@@ -1,0 +1,21 @@
+.fields, .tabs, .member, .detail { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+.fields { align-items: end; }
+.fields label { min-width: 128px; flex: 1; }
+.fields button { min-height: 36px; }
+.member, .detail { border-top: 1px solid var(--line); padding: 10px 0; overflow-wrap: anywhere; }
+.member strong, .detail strong { flex: 1; min-width: 120px; }
+.member button, .detail a { color: var(--accent); }
+.tabs { gap: 4px; }
+.tabs button { padding: 8px 16px; border-radius: 6px; font-weight: 600; }
+.tabs button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.metrics { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(120px,1fr)); }
+.metrics div { display: grid; gap: 4px; background: #f7f8fa; border-radius: 8px; color: var(--ink-600); padding: 14px; font-size: 12px; }
+.metrics strong { color: var(--ink-900); font-size: 22px; overflow-wrap: anywhere; }
+.results details { border-top: 1px solid var(--line); margin: 0; }
+.results details summary { display: grid; grid-template-columns: 2fr repeat(4,1fr); gap: 16px; padding: 14px 0; color: var(--ink-600); align-items: center; overflow-wrap: anywhere; }
+.results summary strong { color: var(--accent); }
+.results summary strong::before { content: "› "; }
+.results details[open] summary strong::before { content: "⌄ "; }
+.results small { display: block; color: var(--ink-400); }
+.results progress { display: block; margin-top: 6px; height: 5px; width: 100%; accent-color: var(--accent); }
+@media(max-width:760px) { .results details summary { grid-template-columns: repeat(2,1fr); gap: 8px; } .results summary span:first-child { grid-column: span 2; } }

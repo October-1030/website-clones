@@ -1,62 +1,43 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { emptyGeoWorkflow, type GeneratedArticle, type GeoReport, type GeoWorkflowData, type IndexRecord, type KnowledgeDocument, type PublicationTask, type SearchQuestion, type WritingPrompt } from "@/lib/geo-workflow";
-
-const storageKey = "bihuo-geo-workflow-v1";
-
-function isString(value: unknown): value is string { return typeof value === "string"; }
-function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
-function hasBase(item: Record<string, unknown>) { return isString(item.id) && isString(item.createdAt); }
-function isKnowledge(value: unknown): value is KnowledgeDocument { if (!isRecord(value)) return false; return hasBase(value) && [value.title, value.content, value.sourceName, value.companyId, value.projectId].every(isString); }
-function isQuestion(value: unknown): value is SearchQuestion { if (!isRecord(value)) return false; return hasBase(value) && isString(value.text) && (value.source === "ai" || value.source === "manual") && isString(value.companyId) && isString(value.projectId); }
-function isPrompt(value: unknown): value is WritingPrompt { if (!isRecord(value)) return false; return hasBase(value) && isString(value.name) && isString(value.content); }
-function isArticle(value: unknown): value is GeneratedArticle { if (!isRecord(value)) return false; return hasBase(value) && [value.title, value.content, value.questionId, value.promptId, value.companyId, value.projectId].every(isString); }
-function isPublication(value: unknown): value is PublicationTask { if (!isRecord(value)) return false; return hasBase(value) && [value.articleId, value.platform, value.scheduledAt].every(isString) && (value.status === "draft" || value.status === "queued"); }
-function isIndexRecord(value: unknown): value is IndexRecord { if (!isRecord(value)) return false; return hasBase(value) && [value.articleId, value.platform, value.query, value.url].every(isString) && (value.status === "included" || value.status === "not-found" || value.status === "pending"); }
-function isReport(value: unknown): value is GeoReport { if (!isRecord(value)) return false; return hasBase(value) && isString(value.title) && isString(value.content) && (value.type === "diagnosis" || value.type === "monitor"); }
-
-function loadData(value: unknown): GeoWorkflowData {
-  if (!isRecord(value)) return emptyGeoWorkflow;
-  return {
-    knowledge: Array.isArray(value.knowledge) ? value.knowledge.filter(isKnowledge) : [],
-    questions: Array.isArray(value.questions) ? value.questions.filter(isQuestion) : [],
-    prompts: Array.isArray(value.prompts) ? value.prompts.filter(isPrompt) : [],
-    articles: Array.isArray(value.articles) ? value.articles.filter(isArticle) : [],
-    publications: Array.isArray(value.publications) ? value.publications.filter(isPublication) : [],
-    indexing: Array.isArray(value.indexing) ? value.indexing.filter(isIndexRecord) : [],
-    reports: Array.isArray(value.reports) ? value.reports.filter(isReport) : [],
-  };
-}
-
-function makeId(prefix: string) { return `${prefix}-${crypto.randomUUID()}`; }
-function now() { return new Date().toISOString(); }
+import type { GenerationTask, GenerationTaskInput } from "@/lib/geo-workflow";
+import { addGenerationTask, addIndexRecords, addPlannedArticleTasks, addPublications, addQuestions, addWorkflowItem, appendQuestionTags, cancelPlannedTasks, completeContentTask, importTaskCandidates, removeWorkflowItems, setAccountRoster, startPlannedTask, updateGenerationTask, updateWorkflowItems, type WorkflowCollection, type WorkflowInput, type WorkflowItem } from "@/lib/workspace-domain";
+import { getTaskOwnerId, mutateWorkspace, refreshWorkspace, useWorkspaceStore } from "./use-workspace-store";
+import { requeryIndexRecords } from "@/lib/workspace-domain";
+import type { RequeryMode } from "@/lib/indexing-import";
 
 export function useGeoWorkflow() {
-  const [data, setData] = useState<GeoWorkflowData>(emptyGeoWorkflow);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try { setData(loadData(JSON.parse(localStorage.getItem(storageKey) || "null"))); }
-      catch { setData(emptyGeoWorkflow); }
-      setLoaded(true);
-    });
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  useEffect(() => { if (loaded) localStorage.setItem(storageKey, JSON.stringify(data)); }, [data, loaded]);
-
-  function addKnowledge(input: Omit<KnowledgeDocument, "id" | "createdAt">) { setData((current) => ({ ...current, knowledge: [{ ...input, id: makeId("knowledge"), createdAt: now() }, ...current.knowledge] })); }
-  function addQuestions(items: Omit<SearchQuestion, "id" | "createdAt">[]) { setData((current) => ({ ...current, questions: [...items.map((item) => ({ ...item, id: makeId("question"), createdAt: now() })), ...current.questions] })); }
-  function addPrompt(input: Omit<WritingPrompt, "id" | "createdAt">) { setData((current) => ({ ...current, prompts: [{ ...input, id: makeId("prompt"), createdAt: now() }, ...current.prompts] })); }
-  function addArticle(input: Omit<GeneratedArticle, "id" | "createdAt">) { setData((current) => ({ ...current, articles: [{ ...input, id: makeId("article"), createdAt: now() }, ...current.articles] })); }
-  function addPublication(input: Omit<PublicationTask, "id" | "createdAt">) { setData((current) => ({ ...current, publications: [{ ...input, id: makeId("publish"), createdAt: now() }, ...current.publications] })); }
-  function addIndexRecord(input: Omit<IndexRecord, "id" | "createdAt">) { setData((current) => ({ ...current, indexing: [{ ...input, id: makeId("index"), createdAt: now() }, ...current.indexing] })); }
-  function addReport(input: Omit<GeoReport, "id" | "createdAt">) { setData((current) => ({ ...current, reports: [{ ...input, id: makeId("report"), createdAt: now() }, ...current.reports] })); }
-  function remove(collection: keyof GeoWorkflowData, id: string) { setData((current) => ({ ...current, [collection]: current[collection].filter((item) => item.id !== id) })); }
-
-  return { data, loaded, addKnowledge, addQuestions, addPrompt, addArticle, addPublication, addIndexRecord, addReport, remove };
+  const { snapshot, loaded, error, warnings, writable } = useWorkspaceStore();
+  function add<K extends WorkflowCollection>(collection: K, input: WorkflowInput<K>) { return mutateWorkspace((draft) => addWorkflowItem(draft, collection, input)); }
+  function update<K extends WorkflowCollection>(collection: K, id: string, patch: Partial<WorkflowItem<K>>) { mutateWorkspace((draft) => updateWorkflowItems(draft, collection, [id], patch)); }
+  function updateMany<K extends WorkflowCollection>(collection: K, ids: string[], patch: Partial<WorkflowItem<K>>) { return mutateWorkspace((draft) => updateWorkflowItems(draft, collection, ids, patch)); }
+  return {
+    data: snapshot.workflow, loaded, error, warnings, writable, refresh: refreshWorkspace,
+    addKnowledge: (input: WorkflowInput<"knowledge">) => add("knowledge", input),
+    addQuestions: (items: WorkflowInput<"questions">[]) => mutateWorkspace((draft) => addQuestions(draft, items)),
+    addPrompt: (input: WorkflowInput<"prompts">) => add("prompts", input),
+    addArticle: (input: WorkflowInput<"articles">) => add("articles", input),
+    addPublication: (input: WorkflowInput<"publications">) => add("publications", input),
+    addPublications: (items: WorkflowInput<"publications">[]) => mutateWorkspace((draft) => addPublications(draft, items)),
+    setAccountRoster: (companyId: string, projectId: string, items: { platform: string; account: string }[]) => mutateWorkspace((draft) => setAccountRoster(draft, companyId, projectId, items)),
+    addIndexRecord: (input: WorkflowInput<"indexing">) => add("indexing", input),
+    addIndexRecords: (items: WorkflowInput<"indexing">[]) => mutateWorkspace((draft) => addIndexRecords(draft, items)),
+    requeryIndex: (source: WorkflowItem<"indexing">, mode: RequeryMode, platforms: string[]) =>
+      mutateWorkspace(draft => requeryIndexRecords(draft, source, mode, platforms)),
+    addReport: (input: WorkflowInput<"reports">) => add("reports", input),
+    addTask: (input: GenerationTaskInput) => mutateWorkspace((draft) => addGenerationTask(draft, input, getTaskOwnerId())),
+    addPlannedArticleTasks: (inputs: GenerationTaskInput[]) => mutateWorkspace((draft) => addPlannedArticleTasks(draft, inputs)),
+    startPlannedTask: (id: string) => mutateWorkspace((draft) => startPlannedTask(draft, id, getTaskOwnerId())),
+    cancelPlannedTasks: (ids: string[]) => mutateWorkspace((draft) => cancelPlannedTasks(draft, ids)),
+    updateTask: (id: string, patch: Partial<GenerationTask>) => mutateWorkspace((draft) => updateGenerationTask(draft, id, patch)),
+    importTaskCandidates: (id: string, texts: string[]) => mutateWorkspace((draft) => importTaskCandidates(draft, id, texts)),
+    completeArticleTask: (id: string, input: WorkflowInput<"articles">) => mutateWorkspace((draft) => completeContentTask(draft, id, "articles", input)),
+    completeReportTask: (id: string, input: WorkflowInput<"reports">) => mutateWorkspace((draft) => completeContentTask(draft, id, "reports", input)),
+    update, updateMany,
+    appendQuestionTags: (ids: string[], tags: string[]) => mutateWorkspace((draft) => appendQuestionTags(draft, ids, tags)),
+    remove: (collection: WorkflowCollection, id: string) => mutateWorkspace((draft) => removeWorkflowItems(draft, collection, [id])),
+    removeMany: (collection: WorkflowCollection, ids: string[]) => mutateWorkspace((draft) => removeWorkflowItems(draft, collection, ids)),
+  };
 }
 
 export type GeoWorkflowStore = ReturnType<typeof useGeoWorkflow>;

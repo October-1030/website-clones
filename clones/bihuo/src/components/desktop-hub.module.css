@@ -1,0 +1,14 @@
+.hub { display: grid; max-width: 1280px; margin: 18px auto; gap: 16px; }
+.hub h2, .actions, .status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hub p { color: var(--ink-600); font-size: 12px; line-height: 1.7; }
+.hub button:disabled { opacity: .5; }
+.hub .link, .status { font-size: 13px; color: var(--accent); }
+.actions button:not(:global(.workspace-primary)) { border: 1px solid var(--line); color: var(--ink-600); font-size: 12px; border-radius: 6px; padding: 8px 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 12px; }
+.tiles a { display: grid; gap: 12px; border-radius: 9px; padding: 16px; color: var(--ink-600); background: #f7f8fa; font-size: 12px; }
+.tiles span { display: flex; justify-content: space-between; }
+.tiles strong { font-size: 18px; color: var(--ink-900); }
+.tiles a:hover, .actions button:not(:global(.workspace-primary)):hover { color: var(--accent); background: var(--accent-soft); }
+.config, .confirm { margin: 10px 0; padding: 14px; border-radius: 8px; overflow-wrap: anywhere; white-space: pre-wrap; background: #f7f8fa; }
+.confirm .actions { margin-top: 12px; }
+.hub section, .hub details { min-width: 0; }

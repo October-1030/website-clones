@@ -4,6 +4,8 @@
   --canvas: oklch(from #bc1f1a .975 .003 h);
   --ink-900: oklch(from #bc1f1a .213 .033 h);
   --ink-600: oklch(from #bc1f1a .47 .033 h);
+  --ink-500: oklch(from #bc1f1a .56 .03 h);
+  --surface-50: var(--line-soft);
   --ink-400: oklch(from #bc1f1a .645 .028 h);
   --ink-200: oklch(from #bc1f1a .83 .018 h);
   --line: oklch(from #bc1f1a .94 .006 h);
